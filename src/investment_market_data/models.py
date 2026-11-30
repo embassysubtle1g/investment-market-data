@@ -414,6 +414,8 @@ class MarketDataModels:
     CorporateAction: type[Any]
     HistoricalPriceSource: type[Any]
     HistoricalPrice: type[Any]
+    DataProvider: type[Any] = DataProvider
+    ExchangeRate: type[Any] = ExchangeRate
 
 
 def get_default_models() -> MarketDataModels:
@@ -424,4 +426,6 @@ def get_default_models() -> MarketDataModels:
         CorporateAction=CorporateAction,
         HistoricalPriceSource=HistoricalPriceSource,
         HistoricalPrice=HistoricalPrice,
+        DataProvider=DataProvider,
+        ExchangeRate=ExchangeRate,
     )

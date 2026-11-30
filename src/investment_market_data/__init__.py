@@ -1,3 +1,9 @@
+from investment_market_data.fx_sync_service import (
+    SUPPORTED_FX_PAIRS,
+    ensure_data_provider,
+    initialize_fx_rates,
+    sync_fx_rates,
+)
 from investment_market_data.historical_price_normalization_service import (
     normalize_historical_prices,
 )
@@ -40,10 +46,14 @@ __all__ = [
     "MarketDataModels",
     "QUOTE_TYPE_MAP",
     "SUPPORTED_ASSETS",
+    "SUPPORTED_FX_PAIRS",
+    "ensure_data_provider",
     "get_default_models",
     "get_supported_listing",
+    "initialize_fx_rates",
     "initialize_market_data",
     "normalize_historical_prices",
     "sync_asset",
+    "sync_fx_rates",
     "sync_historical_prices",
 ]
