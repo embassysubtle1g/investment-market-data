@@ -6,6 +6,10 @@ import sys
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from investment_market_data.fx_sync_service import (
+    initialize_fx_rates,
+    sync_fx_rates,
+)
 from investment_market_data.historical_price_normalization_service import (
     normalize_historical_prices,
 )
@@ -48,6 +52,11 @@ def main(argv: list[str] | None = None) -> int:
     norm_parser.add_argument("symbol")
     norm_parser.add_argument("--provider", default="yahoo_finance")
 
+    fx_parser = subparsers.add_parser("sync-fx", help="同步匯率資料")
+    fx_parser.add_argument("--base", default=None, help="基準幣別（例如 USD）")
+    fx_parser.add_argument("--quote", default=None, help="報價幣別（例如 TWD）")
+    fx_parser.add_argument("--period", default="max")
+
     args = parser.parse_args(argv)
 
     engine, db = _get_session()
@@ -60,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
             result = sync_historical_prices(db, args.symbol, period=args.period)
         elif args.command == "normalize":
             result = normalize_historical_prices(db, args.symbol, provider=args.provider)
+        elif args.command == "sync-fx":
+            if args.base and args.quote:
+                result = sync_fx_rates(db, args.base, args.quote, period=args.period)
+            else:
+                result = initialize_fx_rates(db, period=args.period)
         else:
             parser.error(f"未知指令：{args.command}")
             return 2

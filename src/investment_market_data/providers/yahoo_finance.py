@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -132,3 +133,69 @@ def fetch_historical_data(
         "prices": prices,
         "actions": actions,
     }
+
+
+def fetch_fx_historical_data(
+    base_currency: str,
+    quote_currency: str,
+    period: str = "1mo",
+) -> dict[str, Any]:
+    """
+    從 Yahoo Finance 取得歷史日線匯率（例如 USDTWD=X）。
+
+    自動跳過缺值或非正數匯率。
+    """
+
+    base = base_currency.strip().upper()
+    quote = quote_currency.strip().upper()
+
+    if len(base) != 3 or len(quote) != 3:
+        raise ValueError("幣別代碼必須為 3 碼 ISO 代碼")
+
+    if base == quote:
+        raise ValueError("基準幣別與報價幣別不可相同")
+
+    fx_symbol = f"{base}{quote}=X"
+    ticker = yf.Ticker(fx_symbol)
+
+    history = ticker.history(
+        period=period,
+        interval="1d",
+        auto_adjust=False,
+        actions=False,
+        repair=False,
+    )
+
+    if history.empty:
+        raise ValueError(f"Yahoo Finance 沒有回傳匯率資料：{fx_symbol}")
+
+    rates = []
+    skipped_count = 0
+
+    for trade_date, row in history.iterrows():
+        close_rate = _to_decimal(row.get("Close"))
+        if close_rate is None or close_rate <= 0:
+            skipped_count += 1
+            continue
+
+        d = trade_date.date()
+        recorded_at = datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+
+        rates.append(
+            {
+                "trade_date": d,
+                "recorded_at": recorded_at,
+                "rate": close_rate,
+            }
+        )
+
+    return {
+        "symbol": fx_symbol,
+        "base_currency": base,
+        "quote_currency": quote,
+        "period": period,
+        "rate_count": len(rates),
+        "skipped_count": skipped_count,
+        "rates": rates,
+    }
+
