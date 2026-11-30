@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "investment-market-data"
+version = "0.1.0"
+description = "金融市場資料管理模組：商品主檔識別、外部代碼對應、歷史行情同步與標準化"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "SQLAlchemy>=2.0,<3.0",
+    "yfinance>=1.0",
+    "pandas>=2.0",
+    "psycopg[binary]>=3.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+investment-market-data = "investment_market_data.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,75 @@
+import argparse
+import json
+import os
+import sys
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from investment_market_data.historical_price_normalization_service import (
+    normalize_historical_prices,
+)
+from investment_market_data.historical_price_sync_service import (
+    sync_historical_prices,
+)
+from investment_market_data.initialization_service import initialize_market_data
+from investment_market_data.sync_service import sync_asset
+
+
+def _get_session():
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        raise RuntimeError("請先設定環境變數 DATABASE_URL")
+
+    engine = create_engine(database_url, pool_pre_ping=True)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    return engine, SessionLocal()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="investment-market-data",
+        description="金融市場資料獨立執行工具",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    init_parser = subparsers.add_parser("init", help="初始化商品主檔與歷史價格")
+    init_parser.add_argument("--symbols", nargs="*", default=None)
+    init_parser.add_argument("--period", default="max")
+
+    asset_parser = subparsers.add_parser("sync-asset", help="同步單一商品主檔")
+    asset_parser.add_argument("symbol")
+
+    price_parser = subparsers.add_parser("sync-prices", help="同步單一商品歷史價格來源")
+    price_parser.add_argument("symbol")
+    price_parser.add_argument("--period", default="1mo")
+
+    norm_parser = subparsers.add_parser("normalize", help="標準化單一商品歷史價格")
+    norm_parser.add_argument("symbol")
+    norm_parser.add_argument("--provider", default="yahoo_finance")
+
+    args = parser.parse_args(argv)
+
+    engine, db = _get_session()
+    try:
+        if args.command == "init":
+            result = initialize_market_data(db, symbols=args.symbols, period=args.period)
+        elif args.command == "sync-asset":
+            result = sync_asset(db, args.symbol)
+        elif args.command == "sync-prices":
+            result = sync_historical_prices(db, args.symbol, period=args.period)
+        elif args.command == "normalize":
+            result = normalize_historical_prices(db, args.symbol, provider=args.provider)
+        else:
+            parser.error(f"未知指令：{args.command}")
+            return 2
+
+        print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+        return 0
+    finally:
+        db.close()
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
