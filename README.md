@@ -106,7 +106,7 @@ cp .env.example .env
 
 # 3) 安裝套件（含 API 伺服器依賴）
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[api,dev]"
+pip install -e "./backend[api,dev]"
 
 # 4) 自動讀取 .env 設定 PostgreSQL 密碼、建立資料庫與資料表（全新資料庫執行一次即可）
 eval "$(python3 -c "
@@ -172,6 +172,6 @@ investment-market-data sync-fx                           # 初始化全部支援
 ## 測試
 
 ```bash
-pip install -e ".[api,dev]"
-pytest -v
+pip install -e "./backend[api,dev]"
+cd backend && pytest -v
 ```
