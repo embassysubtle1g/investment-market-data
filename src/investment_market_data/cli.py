@@ -57,7 +57,23 @@ def main(argv: list[str] | None = None) -> int:
     fx_parser.add_argument("--quote", default=None, help="報價幣別（例如 TWD）")
     fx_parser.add_argument("--period", default="max")
 
+    serve_parser = subparsers.add_parser("serve", help="啟動獨立 Market Data API 伺服器")
+    serve_parser.add_argument("--host", default="0.0.0.0")
+    serve_parser.add_argument("--port", type=int, default=8001)
+    serve_parser.add_argument("--reload", action="store_true")
+
     args = parser.parse_args(argv)
+
+    if args.command == "serve":
+        import uvicorn
+
+        uvicorn.run(
+            "investment_market_data.api.app:app",
+            host=args.host,
+            port=args.port,
+            reload=args.reload,
+        )
+        return 0
 
     engine, db = _get_session()
     try:

@@ -77,11 +77,27 @@ investment-market-data sync-prices AAPL --period 1mo
 investment-market-data normalize AAPL
 ```
 
+### 3. 獨立管理後台（FastAPI + React 前端）
+
+可連接共用或獨立 PostgreSQL 資料庫，提供商品管理、標準化行情對比（`as_traded` vs `raw`）、匯率監控與手動同步介面，同時預留唯讀行情查詢 API（`/api/assets`、`/api/fx`）以便未來朝向微服務化擴充：
+
+```bash
+# 安裝 API 伺服器相依套件並啟動後端（預設 port 8001）
+pip install -e ".[api]"
+export DATABASE_URL="postgresql+psycopg://postgres:你的密碼@localhost:5432/investment_db"
+investment-market-data serve --port 8001
+
+# 啟動前端管理介面（預設 port 5174）
+cd frontend
+npm install
+npm run dev
+```
+
 ---
 
 ## 測試
 
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[api,dev]"
 pytest -v
 ```
