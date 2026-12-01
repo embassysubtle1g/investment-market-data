@@ -84,7 +84,14 @@ result = initialize_market_data(db, models=models)
    - `investment-market-data` FastAPI 後端（預設 port `8001`）
    - `investment-market-data` React 前端（預設 port `5174`）
 
-2. **完整啟動步驟（以全新 Codespace 為例）**：
+2. **最快啟動方式（推薦，使用 Docker Compose，完全免 `sudo`）**：
+
+```bash
+docker compose up --build
+```
+（會自動啟動 `market_data_db` PostgreSQL、`8001` API 與 `5174` 管理後台，並自動建表！）
+
+3. **手動啟動步驟（不使用 Docker 時）**：
 
 ```bash
 # --- 終端機 1：安裝／設定資料庫與啟動後端 (port 8001) ---

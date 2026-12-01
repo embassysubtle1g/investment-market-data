@@ -8,6 +8,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from investment_market_data.api.database import get_db
+from investment_market_data.api.fx_queries import (
+    _parse_csv_codes,
+    _parse_csv_ints,
+    get_fx_series_to_currency,
+    resolve_fx_rate_on_or_before,
+)
 from investment_market_data.fx_sync_service import (
     SUPPORTED_FX_PAIRS,
     initialize_fx_rates,
@@ -290,6 +296,205 @@ def create_app() -> FastAPI:
             ],
         }
 
+    @app.get("/api/assets/listings")
+    def get_listings_by_ids(
+        listing_ids: str = Query(default=""),
+        db: Session = Depends(get_db),
+    ):
+        try:
+            ids = _parse_csv_ints(listing_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="listing_ids 格式錯誤") from exc
+
+        if not ids:
+            return {"items": []}
+
+        rows = db.execute(
+            select(AssetListing, Asset)
+            .join(Asset, Asset.id == AssetListing.asset_id)
+            .where(AssetListing.id.in_(ids))
+            .order_by(AssetListing.id.asc())
+        ).all()
+
+        return {
+            "items": [
+                {
+                    "listing_id": listing.id,
+                    "asset_id": asset.id,
+                    "symbol": listing.symbol,
+                    "name": asset.name,
+                    "asset_type": asset.asset_type,
+                    "security_type": asset.security_type,
+                    "exchange_mic": listing.exchange_mic,
+                    "currency": listing.currency,
+                    "isin": asset.isin,
+                    "country_code": asset.country_code,
+                }
+                for listing, asset in rows
+            ]
+        }
+
+    @app.get("/api/assets/resolve")
+    def resolve_asset_by_symbol(
+        symbol: str = Query(min_length=1),
+        db: Session = Depends(get_db),
+    ):
+        clean_symbol = symbol.strip().upper()
+        row = db.execute(
+            select(AssetListing, Asset)
+            .join(Asset, Asset.id == AssetListing.asset_id)
+            .where(func.upper(AssetListing.symbol) == clean_symbol)
+            .order_by(AssetListing.is_primary.desc(), AssetListing.id.asc())
+        ).first()
+        if not row:
+            raise HTTPException(status_code=404, detail=f"找不到商品代號 {clean_symbol}")
+
+        listing, asset = row
+        return {
+            "listing_id": listing.id,
+            "asset_id": asset.id,
+            "symbol": listing.symbol,
+            "name": asset.name,
+            "asset_type": asset.asset_type,
+            "security_type": asset.security_type,
+            "exchange_mic": listing.exchange_mic,
+            "currency": listing.currency,
+            "isin": asset.isin,
+            "country_code": asset.country_code,
+        }
+
+    @app.get("/api/prices/latest")
+    def get_latest_prices_batch(
+        listing_ids: str = Query(default=""),
+        as_of_date: date | None = Query(default=None),
+        db: Session = Depends(get_db),
+    ):
+        try:
+            ids = _parse_csv_ints(listing_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="listing_ids 格式錯誤") from exc
+
+        target_date = as_of_date or date.today()
+        if not ids:
+            return {"as_of_date": target_date, "prices": {}}
+
+        subq = (
+            select(
+                HistoricalPrice.listing_id,
+                func.max(HistoricalPrice.trade_date).label("max_date"),
+            )
+            .where(
+                HistoricalPrice.listing_id.in_(ids),
+                HistoricalPrice.price_basis == "as_traded",
+                HistoricalPrice.trade_date <= target_date,
+            )
+            .group_by(HistoricalPrice.listing_id)
+            .subquery()
+        )
+
+        rows = db.execute(
+            select(
+                HistoricalPrice.listing_id,
+                HistoricalPrice.trade_date,
+                HistoricalPrice.close,
+            ).join(
+                subq,
+                (HistoricalPrice.listing_id == subq.c.listing_id)
+                & (HistoricalPrice.trade_date == subq.c.max_date),
+            ).where(HistoricalPrice.price_basis == "as_traded")
+        ).all()
+
+        return {
+            "as_of_date": target_date,
+            "prices": {
+                str(r.listing_id): {
+                    "trade_date": r.trade_date,
+                    "close": str(r.close),
+                }
+                for r in rows
+            },
+        }
+
+    @app.get("/api/prices/series")
+    def get_price_series_batch(
+        listing_ids: str = Query(default=""),
+        end_date: date | None = Query(default=None),
+        db: Session = Depends(get_db),
+    ):
+        try:
+            ids = _parse_csv_ints(listing_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="listing_ids 格式錯誤") from exc
+
+        target_date = end_date or date.today()
+        if not ids:
+            return {"end_date": target_date, "series": {}}
+
+        rows = db.execute(
+            select(
+                HistoricalPrice.listing_id,
+                HistoricalPrice.trade_date,
+                HistoricalPrice.close,
+            )
+            .where(
+                HistoricalPrice.listing_id.in_(ids),
+                HistoricalPrice.price_basis == "as_traded",
+                HistoricalPrice.trade_date <= target_date,
+            )
+            .order_by(HistoricalPrice.listing_id.asc(), HistoricalPrice.trade_date.asc())
+        ).all()
+
+        series: dict[str, list[dict]] = {}
+        for r in rows:
+            if r.close is not None:
+                series.setdefault(str(r.listing_id), []).append(
+                    {"trade_date": r.trade_date, "close": str(r.close)}
+                )
+
+        return {"end_date": target_date, "series": series}
+
+    @app.get("/api/corporate-actions/splits")
+    def get_active_splits_batch(
+        listing_ids: str = Query(default=""),
+        end_date: date | None = Query(default=None),
+        db: Session = Depends(get_db),
+    ):
+        try:
+            ids = _parse_csv_ints(listing_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="listing_ids 格式錯誤") from exc
+
+        target_date = end_date or date.today()
+        if not ids:
+            return {"end_date": target_date, "items": []}
+
+        rows = db.scalars(
+            select(CorporateAction)
+            .where(
+                CorporateAction.listing_id.in_(ids),
+                CorporateAction.is_active.is_(True),
+                CorporateAction.action_type.in_(["stock_split", "reverse_split"]),
+                CorporateAction.effective_date.is_not(None),
+                CorporateAction.effective_date <= target_date,
+            )
+            .order_by(CorporateAction.effective_date.asc(), CorporateAction.id.asc())
+        ).all()
+
+        return {
+            "end_date": target_date,
+            "items": [
+                {
+                    "id": a.id,
+                    "listing_id": a.listing_id,
+                    "action_type": a.action_type,
+                    "effective_date": a.effective_date,
+                    "split_ratio": str(a.split_ratio) if a.split_ratio is not None else None,
+                    "is_active": a.is_active,
+                }
+                for a in rows
+            ],
+        }
+
     @app.get("/api/corporate-actions")
     def list_corporate_actions(db: Session = Depends(get_db)):
         rows = db.execute(
@@ -356,6 +561,69 @@ def create_app() -> FastAPI:
                 }
 
         return {"items": list(pair_map.values())}
+
+    @app.get("/api/fx/rate")
+    def get_single_fx_rate(
+        from_currency: str = Query(min_length=3, max_length=3),
+        to_currency: str = Query(min_length=3, max_length=3),
+        as_of_date: date | None = Query(default=None),
+        db: Session = Depends(get_db),
+    ):
+        target_date = as_of_date or date.today()
+        resolved = resolve_fx_rate_on_or_before(
+            db, from_currency, to_currency, target_date
+        )
+        if resolved is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"找不到 {from_currency.upper()}/{to_currency.upper()} 截至 {target_date} 的匯率",
+            )
+        rate_val, recorded_date = resolved
+        return {
+            "from_currency": from_currency.strip().upper(),
+            "to_currency": to_currency.strip().upper(),
+            "as_of_date": target_date,
+            "recorded_date": recorded_date,
+            "rate": str(rate_val),
+        }
+
+    @app.get("/api/fx/rates")
+    def get_batch_fx_rates(
+        from_currencies: str = Query(default=""),
+        to_currency: str = Query(min_length=3, max_length=3),
+        as_of_date: date | None = Query(default=None),
+        db: Session = Depends(get_db),
+    ):
+        target_date = as_of_date or date.today()
+        target_ccy = to_currency.strip().upper()
+        codes = _parse_csv_codes(from_currencies)
+        rates: dict[str, str] = {}
+        for code in codes:
+            resolved = resolve_fx_rate_on_or_before(db, code, target_ccy, target_date)
+            if resolved is not None:
+                rates[code] = str(resolved[0])
+        return {
+            "to_currency": target_ccy,
+            "as_of_date": target_date,
+            "rates": rates,
+        }
+
+    @app.get("/api/fx/series")
+    def get_batch_fx_series(
+        from_currencies: str = Query(default=""),
+        to_currency: str = Query(min_length=3, max_length=3),
+        end_date: date | None = Query(default=None),
+        db: Session = Depends(get_db),
+    ):
+        target_date = end_date or date.today()
+        target_ccy = to_currency.strip().upper()
+        codes = _parse_csv_codes(from_currencies)
+        series = get_fx_series_to_currency(db, codes, target_ccy, target_date)
+        return {
+            "to_currency": target_ccy,
+            "end_date": target_date,
+            "series": series,
+        }
 
     @app.get("/api/fx")
     def get_fx_rates(
