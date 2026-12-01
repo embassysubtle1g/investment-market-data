@@ -87,21 +87,34 @@ result = initialize_market_data(db, models=models)
 2. **完整啟動步驟（以全新 Codespace 為例）**：
 
 ```bash
-# --- 終端機 1：設定資料庫與啟動後端 (port 8001) ---
-# 1) 啟動 PostgreSQL（若尚未安裝，先執行 sudo apt-get update && sudo apt-get install -y postgresql）
+# --- 終端機 1：安裝／設定資料庫與啟動後端 (port 8001) ---
+# 1) 安裝並啟動 PostgreSQL（若已安裝會自動跳過並確保服務啟動）
+sudo apt-get update && sudo apt-get install -y postgresql
 sudo service postgresql start
 
-# 2) 設定 postgres 密碼並建立資料庫
-sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD 'postgres';"
-sudo -u postgres psql -c "CREATE DATABASE investment_db;" || true
+# 2) 建立 .env 並填入你自己的資料庫密碼
+cp .env.example .env
+# 請編輯 .env，將 DATABASE_URL 中的密碼改成你想要的密碼，例如：
+# DATABASE_URL=postgresql+psycopg://postgres:你的密碼@localhost:5432/investment_db
 
 # 3) 安裝套件（含 API 伺服器依賴）
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[api,dev]"
 
-# 4) 設定連線字串並建立資料表（全新資料庫執行一次即可）
-export DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/investment_db"
-python3 -c "import os; from sqlalchemy import create_engine; from investment_market_data.models import MarketDataBase; MarketDataBase.metadata.create_all(create_engine(os.environ['DATABASE_URL']))"
+# 4) 自動讀取 .env 設定 PostgreSQL 密碼、建立資料庫與資料表（全新資料庫執行一次即可）
+eval "$(python3 -c "
+import os, shlex
+from sqlalchemy.engine import make_url
+from investment_market_data.env import load_dotenv_if_present
+load_dotenv_if_present()
+u = make_url(os.environ['DATABASE_URL'])
+print(f'DB_USER={shlex.quote(u.username or \"postgres\")}')
+print(f'DB_PASS={shlex.quote(u.password or \"\")}')
+print(f'DB_NAME={shlex.quote(u.database or \"investment_db\")}')
+")"
+sudo -u postgres psql -v ON_ERROR_STOP=1 -c "ALTER USER \"$DB_USER\" WITH PASSWORD '$DB_PASS';"
+sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname = '$DB_NAME'" | grep -q 1 || sudo -u postgres psql -c "CREATE DATABASE \"$DB_NAME\";"
+python3 -c "import os; from sqlalchemy import create_engine; from investment_market_data.env import load_dotenv_if_present; from investment_market_data.models import MarketDataBase; load_dotenv_if_present(); MarketDataBase.metadata.create_all(create_engine(os.environ['DATABASE_URL']))"
 
 # 5) 啟動 FastAPI 後端（開 8001/docs 可看 API 文件，不要開 8001 根目錄）
 investment-market-data serve --port 8001
