@@ -29,11 +29,26 @@ pip install "investment-market-data @ git+https://github.com/embassysubtle1g/inv
 
 ---
 
-## 執行模式
+## 三種運作模式與啟動清單
 
-### 1. 整合式（由 `investment-accounting-system2` 呼叫）
+| 模式 | 需要啟動的服務 | 資料表誰建立 | 適用情境 |
+| :--- | :--- | :--- | :--- |
+| **1. 合併運作** | PostgreSQL + 主系統後端 (`8000`) + 主系統前端 (`5173`) | 主系統 `alembic upgrade head` | 只想跑一個記帳系統，不需市場資料管理後台 |
+| **2. 獨立運作** | PostgreSQL + 本專案後端 (`8001`) + 本專案前端 (`5174`) | 本專案 `MarketDataBase.metadata.create_all` | 單獨測試、開發或管理市場資料（不需要主系統） |
+| **3. 混合運作** | 同一座 PostgreSQL + 主系統 (`8000`/`5173`) + 本專案 (`8001`/`5174`) | 主系統 `alembic upgrade head` | 主系統專心記帳與算績效，本專案專心管行情與除錯 |
 
-主系統直接傳入自身的 `Session` 與 `MarketDataModels(...)`（對應主系統已由 Alembic 管理的 ORM Models）：
+---
+
+### 模式 1：合併運作（Embedded，內嵌於 `investment-accounting-system2`）
+
+此模式把 `investment-market-data` 當成 **Python 套件**，**不需要啟動**本專案的 `serve` 或 `frontend`。
+
+1. **要啟動的東西**：
+   - PostgreSQL 資料庫（由主系統的 `alembic upgrade head` 建表）
+   - `investment-accounting-system2` 後端（預設 port `8000`）
+   - `investment-accounting-system2` 前端（預設 port `5173`）
+2. **內部運作方式**：
+   主系統直接傳入自身的 `Session` 與 `MarketDataModels(...)`（對應主系統已由 Alembic 管理的 ORM Models）：
 
 ```python
 from investment_market_data import MarketDataModels, initialize_market_data
@@ -58,40 +73,79 @@ models = MarketDataModels(
 result = initialize_market_data(db, models=models)
 ```
 
-### 2. 獨立式（CLI 執行更新作業）
+---
 
-設定環境變數 `DATABASE_URL` 後即可獨立執行：
+### 模式 2：獨立運作（Standalone，只跑 `investment-market-data`）
+
+此模式**不需要** `investment-accounting-system2`，適合在獨立的 Codespace 或本機單獨測試市場資料與前端管理後台。
+
+1. **要啟動的東西**：
+   - PostgreSQL 資料庫（若為全新空資料庫，需先執行一次 `create_all` 建表）
+   - `investment-market-data` FastAPI 後端（預設 port `8001`）
+   - `investment-market-data` React 前端（預設 port `5174`）
+
+2. **完整啟動步驟（以全新 Codespace 為例）**：
 
 ```bash
-export DATABASE_URL="postgresql+psycopg://postgres:你的密碼@localhost:5432/investment_db"
+# --- 終端機 1：設定資料庫與啟動後端 (port 8001) ---
+# 1) 啟動 PostgreSQL（若尚未安裝，先執行 sudo apt-get update && sudo apt-get install -y postgresql）
+sudo service postgresql start
 
-# 初始化全部支援商品與歷史行情
-investment-market-data init
+# 2) 設定 postgres 密碼並建立資料庫
+sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD 'postgres';"
+sudo -u postgres psql -c "CREATE DATABASE investment_db;" || true
 
-# 僅初始化指定代號
-investment-market-data init --symbols AAPL 2330.TW --period 1y
+# 3) 安裝套件（含 API 伺服器依賴）
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[api,dev]"
 
-# 單獨同步商品主檔／歷史價格／標準化
-investment-market-data sync-asset AAPL
-investment-market-data sync-prices AAPL --period 1mo
-investment-market-data normalize AAPL
+# 4) 設定連線字串並建立資料表（全新資料庫執行一次即可）
+export DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/investment_db"
+python3 -c "import os; from sqlalchemy import create_engine; from investment_market_data.models import MarketDataBase; MarketDataBase.metadata.create_all(create_engine(os.environ['DATABASE_URL']))"
+
+# 5) 啟動 FastAPI 後端（開 8001/docs 可看 API 文件，不要開 8001 根目錄）
+investment-market-data serve --port 8001
 ```
 
-### 3. 獨立管理後台（FastAPI + React 前端）
-
-可連接共用或獨立 PostgreSQL 資料庫，提供商品管理、標準化行情對比（`as_traded` vs `raw`）、匯率監控與手動同步介面，同時預留唯讀行情查詢 API（`/api/assets`、`/api/fx`）以便未來朝向微服務化擴充：
-
 ```bash
-# 安裝 API 伺服器相依套件並啟動後端（預設 port 8001）
-pip install -e ".[api]"
-export DATABASE_URL="postgresql+psycopg://postgres:你的密碼@localhost:5432/investment_db"
-investment-market-data serve --port 8001
-
-# 啟動前端管理介面（預設 port 5174）
+# --- 終端機 2：啟動前端管理介面 (port 5174) ---
 cd frontend
 npm install
-npm run dev
+npm run dev -- --host 0.0.0.0
 ```
+
+> 啟動後請開啟 **`5174` Port** 進入前端管理介面；若直接開 `8001` 根目錄顯示 `{"detail":"Not Found"}` 屬正常現象（`8001` 為純 API 伺服器）。
+
+3. **純 CLI 執行（不開前端與 API 時）**：
+
+```bash
+export DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/investment_db"
+
+investment-market-data init                              # 初始化全部支援商品與歷史行情
+investment-market-data init --symbols AAPL 2330.TW       # 僅初始化指定代號
+investment-market-data sync-asset AAPL                   # 同步單一商品主檔
+investment-market-data sync-prices AAPL --period 1mo     # 同步單一商品歷史價格
+investment-market-data normalize AAPL                    # 標準化單一商品歷史價格
+investment-market-data sync-fx                           # 初始化全部支援匯率
+```
+
+---
+
+### 模式 3：混合運作（Hybrid，主系統 + 管理後台共用同一座資料庫）
+
+這是兼顧**效能**與**管理便利性**的推薦模式：兩套系統共用同一座 PostgreSQL，主系統專心處理帳戶交易與績效計算，市場資料管理後台專心監控行情品質與執行補抓。
+
+1. **要啟動的東西（共 5 個元件，全部連向同一座 PostgreSQL）**：
+   - **PostgreSQL 資料庫**（資料表由主系統 `alembic upgrade head` 建立即可，**不需**再執行 `create_all`）
+   - **`investment-accounting-system2` 後端**（port `8000`）
+   - **`investment-accounting-system2` 前端**（port `5173`）
+   - **`investment-market-data` 後端**（port `8001`，`DATABASE_URL` 指向主系統同一座資料庫）
+   - **`investment-market-data` 前端**（port `5174`）
+
+2. **啟動方式**：
+   - 主系統照原本方式啟動 `8000` 與 `5173`。
+   - 本專案設定與主系統相同的 `DATABASE_URL` 後，啟動 `investment-market-data serve --port 8001` 與 `frontend`（`5174`）。
+   - 兩邊讀寫相同的 `assets`、`historical_prices`、`exchange_rates` 等資料表，在 `5174` 同步完的行情，主系統 `5173` 立刻看得到。
 
 ---
 
