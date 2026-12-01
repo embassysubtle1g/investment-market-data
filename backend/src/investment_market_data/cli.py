@@ -6,6 +6,7 @@ import sys
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from investment_market_data.env import load_dotenv_if_present
 from investment_market_data.fx_sync_service import (
     initialize_fx_rates,
     sync_fx_rates,
@@ -21,9 +22,10 @@ from investment_market_data.sync_service import sync_asset
 
 
 def _get_session():
+    load_dotenv_if_present()
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
-        raise RuntimeError("請先設定環境變數 DATABASE_URL")
+        raise RuntimeError("請先設定環境變數 DATABASE_URL（或在 .env 中設定）")
 
     engine = create_engine(database_url, pool_pre_ping=True)
     SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -57,7 +59,23 @@ def main(argv: list[str] | None = None) -> int:
     fx_parser.add_argument("--quote", default=None, help="報價幣別（例如 TWD）")
     fx_parser.add_argument("--period", default="max")
 
+    serve_parser = subparsers.add_parser("serve", help="啟動獨立 Market Data API 伺服器")
+    serve_parser.add_argument("--host", default="0.0.0.0")
+    serve_parser.add_argument("--port", type=int, default=8001)
+    serve_parser.add_argument("--reload", action="store_true")
+
     args = parser.parse_args(argv)
+
+    if args.command == "serve":
+        import uvicorn
+
+        uvicorn.run(
+            "investment_market_data.api.app:app",
+            host=args.host,
+            port=args.port,
+            reload=args.reload,
+        )
+        return 0
 
     engine, db = _get_session()
     try:

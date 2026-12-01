@@ -1,0 +1,42 @@
+services:
+  market_data_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-market_data_db}
+    ports:
+      - "${MARKET_DATA_DB_PORT:-5433}:5432"
+    volumes:
+      - market_data_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-market_data_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  market_data_api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@market_data_db:5432/${POSTGRES_DB:-market_data_db}
+    ports:
+      - "8001:8001"
+    depends_on:
+      market_data_db:
+        condition: service_healthy
+
+  market_data_frontend:
+    image: node:22-alpine
+    working_dir: /app
+    volumes:
+      - ./frontend:/app
+    environment:
+      VITE_API_PROXY_TARGET: http://market_data_api:8001
+    ports:
+      - "5174:5174"
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    depends_on:
+      - market_data_api
+
+volumes:
+  market_data_pgdata:

@@ -5,8 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "investment-market-data"
 version = "0.1.0"
-description = "金融市場資料管理模組：商品主檔識別、外部代碼對應、歷史行情同步與標準化"
-readme = "README.md"
+description = "金融市場資料微服務：商品主檔識別、外部代碼對應、歷史行情同步與標準化"
 requires-python = ">=3.11"
 dependencies = [
     "SQLAlchemy>=2.0,<3.0",
@@ -16,8 +15,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+api = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+]
 dev = [
     "pytest>=8.0",
+    "httpx>=0.27",
 ]
 
 [project.scripts]

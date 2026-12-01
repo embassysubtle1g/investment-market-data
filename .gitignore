@@ -13,5 +13,9 @@ dist/
 .pytest_cache/
 .coverage
 
+# Frontend
+node_modules/
+frontend/dist/
+
 # System
 .DS_Store
