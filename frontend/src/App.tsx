@@ -30,6 +30,17 @@ const PERIODS: { key: PeriodKey; label: string }[] = [
   { key: "ALL", label: "全部" },
 ];
 
+const SYNC_PERIODS = [
+  { value: "1mo", label: "近 1 個月 (1mo)" },
+  { value: "3mo", label: "近 3 個月 (3mo)" },
+  { value: "6mo", label: "近 6 個月 (6mo)" },
+  { value: "1y", label: "近 1 年 (1y)" },
+  { value: "2y", label: "近 2 年 (2y)" },
+  { value: "5y", label: "近 5 年 (5y)" },
+  { value: "10y", label: "近 10 年 (10y)" },
+  { value: "max", label: "全部歷史 (max)" },
+];
+
 function getPeriodStartDate(period: PeriodKey): string | undefined {
   if (period === "ALL") return undefined;
   const d = new Date();
@@ -171,6 +182,7 @@ export default function App() {
   }>({ base: "USD", quote: "TWD" });
   const [fxPeriod, setFxPeriod] = useState<PeriodKey>("1Y");
   const [fxData, setFxData] = useState<FxSeriesResponse | null>(null);
+  const [syncPeriod, setSyncPeriod] = useState("5y");
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState<{
@@ -405,31 +417,47 @@ export default function App() {
               可直接透過獨立 API 觸發市場資料初始化與匯率更新（對應 `initialize_market_data` 與 `initialize_fx_rates`）。
             </p>
             <div className="actions-row">
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "13px", color: "#334155" }}>
+                <span>同步區間</span>
+                <select
+                  className="input"
+                  style={{ minWidth: "150px", padding: "6px 10px" }}
+                  value={syncPeriod}
+                  onChange={(e) => setSyncPeriod(e.target.value)}
+                  disabled={busyAction !== null}
+                >
+                  {SYNC_PERIODS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 className="btn-primary"
                 disabled={busyAction !== null}
                 onClick={() =>
-                  runSync("初始化全部商品與歷史行情 (1y)", () =>
-                    triggerInitialize("1y")
+                  runSync(`初始化全部商品與歷史行情 (${syncPeriod})`, () =>
+                    triggerInitialize(syncPeriod)
                   )
                 }
               >
-                {busyAction === "初始化全部商品與歷史行情 (1y)"
+                {busyAction === `初始化全部商品與歷史行情 (${syncPeriod})`
                   ? "同步中..."
-                  : "初始化全部商品與行情 (1y)"}
+                  : `初始化全部商品與行情 (${syncPeriod})`}
               </button>
               <button
                 className="btn-secondary"
                 disabled={busyAction !== null}
                 onClick={() =>
-                  runSync("初始化全部支援匯率 (max)", () =>
-                    triggerSyncFx(undefined, undefined, "max")
+                  runSync(`初始化全部支援匯率 (${syncPeriod})`, () =>
+                    triggerSyncFx(undefined, undefined, syncPeriod)
                   )
                 }
               >
-                {busyAction === "初始化全部支援匯率 (max)"
+                {busyAction === `初始化全部支援匯率 (${syncPeriod})`
                   ? "同步中..."
-                  : "初始化全部支援匯率 (max)"}
+                  : `初始化全部支援匯率 (${syncPeriod})`}
               </button>
             </div>
           </section>
@@ -441,12 +469,30 @@ export default function App() {
           <section className="card">
             <div className="card-header">
               <h2>支援商品與掛牌清單</h2>
-              <input
-                className="input"
-                placeholder="搜尋代號、名稱或幣別..."
-                value={assetFilter}
-                onChange={(e) => setAssetFilter(e.target.value)}
-              />
+              <div className="actions-row">
+                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "13px", color: "#334155" }}>
+                  <span>抓價區間</span>
+                  <select
+                    className="input"
+                    style={{ minWidth: "140px", padding: "6px 10px" }}
+                    value={syncPeriod}
+                    onChange={(e) => setSyncPeriod(e.target.value)}
+                    disabled={busyAction !== null}
+                  >
+                    {SYNC_PERIODS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <input
+                  className="input"
+                  placeholder="搜尋代號、名稱或幣別..."
+                  value={assetFilter}
+                  onChange={(e) => setAssetFilter(e.target.value)}
+                />
+              </div>
             </div>
 
             <div className="table-wrap">
@@ -506,8 +552,8 @@ export default function App() {
                             className="btn-secondary"
                             disabled={busyAction !== null || !item.is_synced}
                             onClick={() =>
-                              runSync(`抓取股價 ${item.symbol}`, () =>
-                                triggerSyncPrices(item.symbol, "1mo")
+                              runSync(`抓取股價 ${item.symbol} (${syncPeriod})`, () =>
+                                triggerSyncPrices(item.symbol, syncPeriod)
                               )
                             }
                           >
@@ -601,23 +647,38 @@ export default function App() {
           <section className="card">
             <div className="card-header">
               <h2>匯率幣別對狀態</h2>
-              <button
-                className="btn-primary"
-                disabled={busyAction !== null}
-                onClick={() =>
-                  runSync(
-                    `同步匯率 ${selectedFxPair.base}/${selectedFxPair.quote}`,
-                    () =>
-                      triggerSyncFx(
-                        selectedFxPair.base,
-                        selectedFxPair.quote,
-                        "1y"
-                      )
-                  )
-                }
-              >
-                同步 {selectedFxPair.base}/{selectedFxPair.quote} (1y)
-              </button>
+              <div className="actions-row">
+                <select
+                  className="input"
+                  style={{ minWidth: "140px", padding: "6px 10px" }}
+                  value={syncPeriod}
+                  onChange={(e) => setSyncPeriod(e.target.value)}
+                  disabled={busyAction !== null}
+                >
+                  {SYNC_PERIODS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="btn-primary"
+                  disabled={busyAction !== null}
+                  onClick={() =>
+                    runSync(
+                      `同步匯率 ${selectedFxPair.base}/${selectedFxPair.quote} (${syncPeriod})`,
+                      () =>
+                        triggerSyncFx(
+                          selectedFxPair.base,
+                          selectedFxPair.quote,
+                          syncPeriod
+                        )
+                    )
+                  }
+                >
+                  同步 {selectedFxPair.base}/{selectedFxPair.quote} ({syncPeriod})
+                </button>
+              </div>
             </div>
 
             <div className="actions-row" style={{ marginBottom: "14px" }}>
