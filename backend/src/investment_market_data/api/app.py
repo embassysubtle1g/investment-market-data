@@ -250,7 +250,8 @@ def create_app() -> FastAPI:
             ]
         else:
             stmt = select(HistoricalPriceSource).where(
-                HistoricalPriceSource.listing_id == listing_id
+                HistoricalPriceSource.listing_id == listing_id,
+                HistoricalPriceSource.close.is_not(None),
             )
             if start_date:
                 stmt = stmt.where(HistoricalPriceSource.trade_date >= start_date)
@@ -261,10 +262,10 @@ def create_app() -> FastAPI:
             points = [
                 {
                     "trade_date": p.trade_date,
-                    "open": str(p.open_price) if p.open_price is not None else None,
-                    "high": str(p.high_price) if p.high_price is not None else None,
-                    "low": str(p.low_price) if p.low_price is not None else None,
-                    "close": str(p.close_price),
+                    "open": str(p.open) if p.open is not None else None,
+                    "high": str(p.high) if p.high is not None else None,
+                    "low": str(p.low) if p.low is not None else None,
+                    "close": str(p.close),
                     "volume": p.volume,
                 }
                 for p in raw_rows
