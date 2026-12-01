@@ -6,6 +6,7 @@ import sys
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from investment_market_data.env import load_dotenv_if_present
 from investment_market_data.fx_sync_service import (
     initialize_fx_rates,
     sync_fx_rates,
@@ -21,9 +22,10 @@ from investment_market_data.sync_service import sync_asset
 
 
 def _get_session():
+    load_dotenv_if_present()
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
-        raise RuntimeError("請先設定環境變數 DATABASE_URL")
+        raise RuntimeError("請先設定環境變數 DATABASE_URL（或在 .env 中設定）")
 
     engine = create_engine(database_url, pool_pre_ping=True)
     SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)

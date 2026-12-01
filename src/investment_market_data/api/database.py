@@ -5,14 +5,17 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from investment_market_data.env import load_dotenv_if_present
+
 _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
 
 
 def get_database_url() -> str:
+    load_dotenv_if_present()
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
-        raise RuntimeError("請先設定環境變數 DATABASE_URL")
+        raise RuntimeError("請先設定環境變數 DATABASE_URL（或在 .env 中設定）")
     return database_url
 
 
