@@ -139,30 +139,46 @@ def sync_asset(
 
     info = fetch_asset_info(normalized_symbol)
 
-    if info["symbol"].strip().upper() != normalized_symbol.upper():
-        raise ValueError(
-            f"交易代號不一致：預期 {normalized_symbol}，實際 {info['symbol']}"
-        )
-
     expected_quote_type = QUOTE_TYPE_MAP.get(asset_data["asset_type"])
     if expected_quote_type is None:
         raise ValueError(f"尚未設定商品類型驗證規則：{asset_data['asset_type']}")
 
-    if info["quote_type"] != expected_quote_type:
-        raise ValueError(
-            f"商品類型不一致：預期 {expected_quote_type}，實際 {info['quote_type']}"
-        )
+    if info is not None:
+        verification = info.get("source") or "get_info"
 
-    actual_mic = EXCHANGE_MIC_MAP.get(info["exchange"])
-    if actual_mic != exchange_mic:
-        raise ValueError(
-            f"交易所不一致：預期 {exchange_mic}，實際 {actual_mic or info['exchange']}"
-        )
+        returned_symbol = info.get("symbol")
+        if (
+            returned_symbol
+            and returned_symbol.strip().upper() != normalized_symbol.upper()
+        ):
+            raise ValueError(
+                f"交易代號不一致：預期 {normalized_symbol}，實際 {returned_symbol}"
+            )
 
-    if info["currency"] != currency:
-        raise ValueError(
-            f"交易幣別不一致：預期 {currency}，實際 {info['currency']}"
-        )
+        returned_quote_type = info.get("quote_type")
+        if (
+            returned_quote_type is not None
+            and returned_quote_type != expected_quote_type
+        ):
+            raise ValueError(
+                f"商品類型不一致：預期 {expected_quote_type}，實際 {returned_quote_type}"
+            )
+
+        returned_exchange = info.get("exchange")
+        if returned_exchange is not None:
+            actual_mic = EXCHANGE_MIC_MAP.get(returned_exchange)
+            if actual_mic != exchange_mic:
+                raise ValueError(
+                    f"交易所不一致：預期 {exchange_mic}，實際 {actual_mic or returned_exchange}"
+                )
+
+        returned_currency = info.get("currency")
+        if returned_currency is not None and returned_currency != currency:
+            raise ValueError(
+                f"交易幣別不一致：預期 {currency}，實際 {returned_currency}"
+            )
+    else:
+        verification = "supported_assets_fallback"
 
     try:
         created = False
@@ -359,6 +375,7 @@ def sync_asset(
             "external_id_ids": external_id_ids,
             "symbol": normalized_symbol,
             "name": asset.name,
+            "verification": verification,
         }
 
     except Exception:

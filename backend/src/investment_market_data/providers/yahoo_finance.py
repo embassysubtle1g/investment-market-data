@@ -6,35 +6,90 @@ import pandas as pd
 import yfinance as yf
 
 
-def fetch_asset_info(symbol: str) -> dict[str, Any]:
-    """從 Yahoo Finance 取得金融商品資訊。"""
+def _read_fast_info_value(fast_info: Any, *keys: str) -> Any:
+    """從 yfinance FastInfo 物件或 dict 安全讀取欄位值。"""
+
+    for key in keys:
+        if isinstance(fast_info, dict) and key in fast_info:
+            return fast_info[key]
+        try:
+            value = getattr(fast_info, key)
+            if value is not None:
+                return value
+        except Exception:
+            pass
+        if hasattr(fast_info, "get"):
+            try:
+                value = fast_info.get(key)
+                if value is not None:
+                    return value
+            except Exception:
+                pass
+    return None
+
+
+def fetch_asset_info(symbol: str) -> dict[str, Any] | None:
+    """
+    從 Yahoo Finance 取得金融商品資訊。
+
+    優先使用 get_info()；若在雲端環境遭限流或未回傳 symbol，
+    改用較輕量的 fast_info（/v8/finance/chart）；若仍無法取得則回傳 None。
+    """
 
     ticker = yf.Ticker(symbol)
-    info = ticker.get_info()
 
-    if not info:
-        raise ValueError(f"Yahoo Finance 找不到商品：{symbol}")
+    info: dict[str, Any] | None = None
+    try:
+        raw_info = ticker.get_info()
+        if isinstance(raw_info, dict):
+            info = raw_info
+    except Exception:
+        info = None
 
-    returned_symbol = info.get("symbol")
+    if info:
+        returned_symbol = info.get("symbol")
+        if returned_symbol:
+            if returned_symbol.upper() != symbol.upper():
+                raise ValueError(
+                    f"商品代號不一致：要求 {symbol}，實際回傳 {returned_symbol}"
+                )
 
-    if not returned_symbol:
-        raise ValueError(f"Yahoo Finance 沒有回傳商品代號：{symbol}")
+            return {
+                "source": "get_info",
+                "symbol": returned_symbol.upper(),
+                "name": info.get("longName") or info.get("shortName"),
+                "quote_type": info.get("quoteType"),
+                "exchange": info.get("exchange"),
+                "full_exchange_name": info.get("fullExchangeName"),
+                "currency": info.get("currency"),
+                "country": info.get("country"),
+                "isin": info.get("isin"),
+            }
 
-    if returned_symbol.upper() != symbol.upper():
-        raise ValueError(
-            f"商品代號不一致：要求 {symbol}，實際回傳 {returned_symbol}"
-        )
+    try:
+        fast_info = ticker.fast_info
+    except Exception:
+        fast_info = None
 
-    return {
-        "symbol": returned_symbol.upper(),
-        "name": info.get("longName") or info.get("shortName"),
-        "quote_type": info.get("quoteType"),
-        "exchange": info.get("exchange"),
-        "full_exchange_name": info.get("fullExchangeName"),
-        "currency": info.get("currency"),
-        "country": info.get("country"),
-        "isin": info.get("isin"),
-    }
+    if fast_info is not None:
+        quote_type = _read_fast_info_value(fast_info, "quote_type", "quoteType")
+        exchange = _read_fast_info_value(fast_info, "exchange")
+        currency = _read_fast_info_value(fast_info, "currency")
+
+        if any(value is not None for value in (quote_type, exchange, currency)):
+            return {
+                "source": "fast_info",
+                "symbol": symbol.upper(),
+                "name": None,
+                "quote_type": quote_type,
+                "exchange": exchange,
+                "full_exchange_name": None,
+                "currency": currency,
+                "country": None,
+                "isin": None,
+            }
+
+    return None
 
 
 def _to_decimal(value: Any) -> Decimal | None:
