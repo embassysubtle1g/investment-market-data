@@ -129,30 +129,41 @@ def fetch_historical_data(
     prices = []
 
     for trade_date, row in history.iterrows():
+        open_dec = _to_decimal(row.get("Open"))
+        high_dec = _to_decimal(row.get("High"))
+        low_dec = _to_decimal(row.get("Low"))
+        close_dec = _to_decimal(row.get("Close"))
+
+        # 略過尚未收盤或含 NaN 的不完整日線資料，避免寫入 PostgreSQL JSONB 時出現 invalid token NaN
+        if (
+            open_dec is None
+            or high_dec is None
+            or low_dec is None
+            or close_dec is None
+        ):
+            continue
+
+        adj_close_dec = _to_decimal(row.get("Adj Close"))
+        vol_val = int(row["Volume"]) if pd.notna(row.get("Volume")) else None
+
         prices.append(
             {
                 "trade_date": trade_date.date(),
-                "open": _to_decimal(row.get("Open")),
-                "high": _to_decimal(row.get("High")),
-                "low": _to_decimal(row.get("Low")),
-                "close": _to_decimal(row.get("Close")),
-                "adjusted_close": _to_decimal(row.get("Adj Close")),
-                "volume": (
-                    int(row["Volume"]) if pd.notna(row.get("Volume")) else None
-                ),
+                "open": open_dec,
+                "high": high_dec,
+                "low": low_dec,
+                "close": close_dec,
+                "adjusted_close": adj_close_dec,
+                "volume": vol_val,
                 "raw_data": {
-                    "open": float(row["Open"]),
-                    "high": float(row["High"]),
-                    "low": float(row["Low"]),
-                    "close": float(row["Close"]),
+                    "open": float(open_dec),
+                    "high": float(high_dec),
+                    "low": float(low_dec),
+                    "close": float(close_dec),
                     "adjusted_close": (
-                        float(row["Adj Close"])
-                        if pd.notna(row.get("Adj Close"))
-                        else None
+                        float(adj_close_dec) if adj_close_dec is not None else None
                     ),
-                    "volume": (
-                        int(row["Volume"]) if pd.notna(row.get("Volume")) else None
-                    ),
+                    "volume": vol_val,
                 },
             }
         )
