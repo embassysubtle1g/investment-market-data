@@ -3,14 +3,19 @@ from decimal import Decimal, ROUND_HALF_UP, localcontext
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from investment_market_data.models import MarketDataModels, get_default_models
+from investment_market_data.models import (
+    AssetExternalID,
+    AssetListing,
+    CorporateAction,
+    HistoricalPrice,
+    HistoricalPriceSource,
+)
 
 
 def normalize_historical_prices(
     db: Session,
     symbol: str,
     provider: str = "yahoo_finance",
-    models: MarketDataModels | None = None,
 ) -> dict:
     """
     將來源歷史價格標準化為 as_traded 基準。
@@ -21,13 +26,6 @@ def normalize_historical_prices(
 
     不使用 adjusted_close 作為標準化價格。
     """
-
-    models = models or get_default_models()
-    AssetListing = models.AssetListing
-    AssetExternalID = models.AssetExternalID
-    CorporateAction = models.CorporateAction
-    HistoricalPrice = models.HistoricalPrice
-    HistoricalPriceSource = models.HistoricalPriceSource
 
     symbol = symbol.strip().upper()
 

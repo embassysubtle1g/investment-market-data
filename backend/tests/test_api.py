@@ -7,22 +7,29 @@ def test_api_app_routes_registered():
     paths = {route.path for route in app.routes}
     assert "/api/health" in paths
     assert "/api/watermark" in paths
-    assert "/api/overview" in paths
     assert "/api/assets" in paths
-    assert "/api/assets/listings" in paths
-    assert "/api/assets/resolve" in paths
-    assert "/api/assets/{listing_id}/prices" in paths
     assert "/api/prices/latest" in paths
     assert "/api/prices/series" in paths
     assert "/api/corporate-actions" in paths
-    assert "/api/corporate-actions/splits" in paths
     assert "/api/fx/pairs" in paths
-    assert "/api/fx/rate" in paths
     assert "/api/fx/rates" in paths
     assert "/api/fx/series" in paths
-    assert "/api/fx" in paths
-    assert "/api/sync/initialize" in paths
+    assert "/api/sync/daily" in paths
+    assert "/api/sync/status/{job_id}" in paths
+    assert "/api/sync/prices/{symbol}" in paths
     assert "/api/sync/fx" in paths
+
+    # 確認舊的頁面客製端點與阻塞初始化端點已移除
+    assert "/api/overview" not in paths
+    assert "/api/assets/listings" not in paths
+    assert "/api/assets/resolve" not in paths
+    assert "/api/assets/{listing_id}/prices" not in paths
+    assert "/api/corporate-actions/splits" not in paths
+    assert "/api/fx/rate" not in paths
+    assert "/api/fx" not in paths
+    assert "/api/sync/initialize" not in paths
+    assert "/api/sync/assets/{symbol}" not in paths
+    assert "/api/sync/normalize/{symbol}" not in paths
 
 
 def test_csv_query_parsers():

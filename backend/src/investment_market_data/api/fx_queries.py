@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, time, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import select
@@ -29,6 +29,7 @@ def _get_direct_rate_on_or_before(
     quote_currency: str,
     as_of_date: date,
 ) -> tuple[Decimal, date] | None:
+    end_dt = datetime.combine(as_of_date, time.max, tzinfo=timezone.utc)
     row = db.execute(
         select(ExchangeRate.rate, ExchangeRate.recorded_at)
         .where(
@@ -36,15 +37,16 @@ def _get_direct_rate_on_or_before(
             ExchangeRate.quote_currency == quote_currency,
             ExchangeRate.rate_type == "mid",
             ExchangeRate.frequency == "daily",
+            ExchangeRate.recorded_at <= end_dt,
         )
         .order_by(ExchangeRate.recorded_at.desc())
-    ).all()
+        .limit(1)
+    ).first()
 
-    for rate_val, recorded_at in row:
-        d = recorded_at.date()
-        if d <= as_of_date:
-            return Decimal(rate_val), d
-    return None
+    if row is None:
+        return None
+    rate_val, recorded_at = row
+    return Decimal(rate_val), recorded_at.date()
 
 
 def resolve_fx_rate_on_or_before(
@@ -86,8 +88,9 @@ def get_fx_series_to_currency(
     from_currencies: list[str],
     to_currency: str,
     end_date: date,
+    start_date: date | None = None,
 ) -> dict[str, list[dict[str, str]]]:
-    """批次查詢多幣別對目標幣別截至 end_date（含）的歷史匯率序列。"""
+    """批次查詢多幣別對目標幣別於指定區間的歷史匯率序列。"""
 
     target = to_currency.strip().upper()
     cleaned = [c.strip().upper() for c in from_currencies if c.strip()]
@@ -103,29 +106,30 @@ def get_fx_series_to_currency(
     if not need_query:
         return result
 
-    rows = db.execute(
-        select(
-            ExchangeRate.base_currency,
-            ExchangeRate.quote_currency,
-            ExchangeRate.recorded_at,
-            ExchangeRate.rate,
-        )
-        .where(
-            ExchangeRate.rate_type == "mid",
-            ExchangeRate.frequency == "daily",
-            (
-                (ExchangeRate.base_currency.in_(need_query) & (ExchangeRate.quote_currency == target))
-                | ((ExchangeRate.base_currency == target) & ExchangeRate.quote_currency.in_(need_query))
-            ),
-        )
-        .order_by(ExchangeRate.recorded_at.asc())
-    ).all()
+    end_dt = datetime.combine(end_date, time.max, tzinfo=timezone.utc)
+    stmt = select(
+        ExchangeRate.base_currency,
+        ExchangeRate.quote_currency,
+        ExchangeRate.recorded_at,
+        ExchangeRate.rate,
+    ).where(
+        ExchangeRate.rate_type == "mid",
+        ExchangeRate.frequency == "daily",
+        ExchangeRate.recorded_at <= end_dt,
+        (
+            (ExchangeRate.base_currency.in_(need_query) & (ExchangeRate.quote_currency == target))
+            | ((ExchangeRate.base_currency == target) & ExchangeRate.quote_currency.in_(need_query))
+        ),
+    )
+    if start_date is not None:
+        start_dt = datetime.combine(start_date, time.min, tzinfo=timezone.utc)
+        stmt = stmt.where(ExchangeRate.recorded_at >= start_dt)
+
+    rows = db.execute(stmt.order_by(ExchangeRate.recorded_at.asc())).all()
 
     by_ccy: dict[str, dict[date, Decimal]] = {c: {} for c in need_query}
     for base, quote, recorded_at, rate_val in rows:
         d = recorded_at.date()
-        if d > end_date:
-            continue
         r = Decimal(rate_val)
         if quote == target and base in by_ccy:
             by_ccy[base][d] = r

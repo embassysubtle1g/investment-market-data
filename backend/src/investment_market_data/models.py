@@ -1,7 +1,5 @@
-from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -317,6 +315,12 @@ class HistoricalPrice(MarketDataBase):
             name="uq_historical_prices_listing_trade_date",
         ),
         Index("ix_historical_prices_trade_date", "trade_date"),
+        Index(
+            "ix_historical_prices_listing_basis_date",
+            "listing_id",
+            "price_basis",
+            "trade_date",
+        ),
     )
 
 
@@ -403,29 +407,3 @@ class ExchangeRate(MarketDataBase):
         ),
     )
 
-
-@dataclass(frozen=True)
-class MarketDataModels:
-    """允許整合端注入自有的 SQLAlchemy Models，或於獨立模式使用套件內建 Models。"""
-
-    Asset: type[Any]
-    AssetListing: type[Any]
-    AssetExternalID: type[Any]
-    CorporateAction: type[Any]
-    HistoricalPriceSource: type[Any]
-    HistoricalPrice: type[Any]
-    DataProvider: type[Any] = DataProvider
-    ExchangeRate: type[Any] = ExchangeRate
-
-
-def get_default_models() -> MarketDataModels:
-    return MarketDataModels(
-        Asset=Asset,
-        AssetListing=AssetListing,
-        AssetExternalID=AssetExternalID,
-        CorporateAction=CorporateAction,
-        HistoricalPriceSource=HistoricalPriceSource,
-        HistoricalPrice=HistoricalPrice,
-        DataProvider=DataProvider,
-        ExchangeRate=ExchangeRate,
-    )

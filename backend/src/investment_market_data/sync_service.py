@@ -3,7 +3,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from investment_market_data.models import MarketDataModels, get_default_models
+from investment_market_data.models import Asset, AssetExternalID, AssetListing
 from investment_market_data.providers.yahoo_finance import fetch_asset_info
 from investment_market_data.supported_assets import SUPPORTED_ASSETS
 
@@ -58,12 +58,8 @@ def _validate_asset_identity(asset: Any, asset_data: dict) -> None:
 def _find_asset_by_identifiers(
     db: Session,
     asset_config: dict,
-    models: MarketDataModels,
 ) -> Any | None:
     """依標準 ISIN 與 Asset 層級外部識別碼尋找既有 Asset，若對應多個 Asset 則拋出衝突錯誤。"""
-
-    Asset = models.Asset
-    AssetExternalID = models.AssetExternalID
 
     asset_data = asset_config["asset"]
     matched_assets: dict[int, Any] = {}
@@ -113,7 +109,6 @@ def _find_asset_by_identifiers(
 def sync_asset(
     db: Session,
     symbol: str,
-    models: MarketDataModels | None = None,
 ) -> dict:
     """
     依照跨來源識別優先順序建立或更新 Asset、Listing 與 External ID：
@@ -124,11 +119,6 @@ def sync_asset(
 
     任何身分、交易所或 ISIN 衝突一律停止並拋出錯誤，禁止自動合併。
     """
-
-    models = models or get_default_models()
-    Asset = models.Asset
-    AssetListing = models.AssetListing
-    AssetExternalID = models.AssetExternalID
 
     asset_config, listing_config = get_supported_listing(symbol)
     asset_data = asset_config["asset"]
@@ -224,7 +214,7 @@ def sync_asset(
             _validate_asset_identity(asset, asset_data)
 
         # 步驟 2：依 ISIN 與 Asset 層級外部識別碼查找既有 Asset
-        asset_by_id = _find_asset_by_identifiers(db, asset_config, models)
+        asset_by_id = _find_asset_by_identifiers(db, asset_config)
         if asset is not None and asset_by_id is not None and asset.id != asset_by_id.id:
             raise ValueError("Listing 所屬 Asset 與 ISIN/外部識別碼匹配的 Asset 不一致，需人工確認")
         if asset is None:

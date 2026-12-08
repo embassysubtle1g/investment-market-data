@@ -8,7 +8,6 @@ from investment_market_data.historical_price_normalization_service import (
 from investment_market_data.historical_price_sync_service import (
     sync_historical_prices,
 )
-from investment_market_data.models import MarketDataModels, get_default_models
 from investment_market_data.supported_assets import SUPPORTED_ASSETS
 from investment_market_data.sync_service import sync_asset
 
@@ -17,20 +16,17 @@ def initialize_market_data(
     db: Session,
     symbols: list[str] | None = None,
     period: str = "max",
-    models: MarketDataModels | None = None,
 ) -> dict[str, Any]:
     """
-    初始化市場資料。
+    批次同步市場資料。
 
     執行順序：
     1. 依照系統設定建立或更新商品資料
-    2. 同步完整歷史價格及公司行動
+    2. 同步歷史價格及公司行動
     3. 標準化歷史價格
 
     單一商品失敗不影響其他商品。
     """
-
-    models = models or get_default_models()
 
     target_symbols = (
         [symbol.strip().upper() for symbol in symbols]
@@ -43,7 +39,7 @@ def initialize_market_data(
     )
 
     if not target_symbols:
-        raise ValueError("沒有可初始化的商品代號")
+        raise ValueError("沒有可同步的商品代號")
 
     if len(target_symbols) != len(set(target_symbols)):
         raise ValueError("商品代號清單有重複項目")
@@ -59,12 +55,12 @@ def initialize_market_data(
         }
 
         try:
-            item["steps"]["asset"] = sync_asset(db, symbol, models=models)
+            item["steps"]["asset"] = sync_asset(db, symbol)
             item["steps"]["historical_prices"] = sync_historical_prices(
-                db, symbol, period=period, models=models
+                db, symbol, period=period
             )
             item["steps"]["normalization"] = normalize_historical_prices(
-                db, symbol, models=models
+                db, symbol
             )
             item["status"] = "success"
 

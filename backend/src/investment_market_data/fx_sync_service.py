@@ -3,7 +3,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from investment_market_data.models import MarketDataModels, get_default_models
+from investment_market_data.models import DataProvider, ExchangeRate
 from investment_market_data.providers.yahoo_finance import fetch_fx_historical_data
 
 PROVIDER_CODE = "yahoo_finance"
@@ -24,16 +24,10 @@ def ensure_data_provider(
     display_name: str = "Yahoo Finance",
     data_type: str = "market_data",
     website_url: str = "https://finance.yahoo.com",
-    models: MarketDataModels | None = None,
-) -> Any:
+) -> DataProvider:
     """確保外部資料供應商主檔存在，若不存在則建立。"""
 
-    models = models or get_default_models()
-    DataProvider = models.DataProvider
-
-    provider = db.scalar(
-        select(DataProvider).where(DataProvider.code == code)
-    )
+    provider = db.scalar(select(DataProvider).where(DataProvider.code == code))
 
     if provider is None:
         provider = DataProvider(
@@ -54,14 +48,8 @@ def sync_fx_rates(
     base_currency: str,
     quote_currency: str,
     period: str = "max",
-    models: MarketDataModels | None = None,
 ) -> dict[str, Any]:
-    """
-    同步單一幣別對的歷史日線匯率至 exchange_rates（不重複寫入）。
-    """
-
-    models = models or get_default_models()
-    ExchangeRate = models.ExchangeRate
+    """同步單一幣別對的歷史日線匯率至 exchange_rates（只比對該區間既有資料）。"""
 
     base = base_currency.strip().upper()
     quote = quote_currency.strip().upper()
@@ -75,7 +63,9 @@ def sync_fx_rates(
     updated_count = 0
 
     try:
-        provider = ensure_data_provider(db, models=models)
+        provider = ensure_data_provider(db)
+        min_dt = min(item["recorded_at"] for item in result["rates"])
+        max_dt = max(item["recorded_at"] for item in result["rates"])
 
         existing_rows = db.scalars(
             select(ExchangeRate).where(
@@ -84,6 +74,8 @@ def sync_fx_rates(
                 ExchangeRate.quote_currency == quote,
                 ExchangeRate.rate_type == "mid",
                 ExchangeRate.frequency == "daily",
+                ExchangeRate.recorded_at >= min_dt,
+                ExchangeRate.recorded_at <= max_dt,
             )
         ).all()
 
@@ -132,7 +124,6 @@ def initialize_fx_rates(
     db: Session,
     pairs: list[tuple[str, str]] | None = None,
     period: str = "max",
-    models: MarketDataModels | None = None,
 ) -> dict[str, Any]:
     """批次初始化預設或指定的幣別對歷史匯率（單一幣別對失敗不影響其餘）。"""
 
@@ -149,9 +140,7 @@ def initialize_fx_rates(
             "error": None,
         }
         try:
-            item["result"] = sync_fx_rates(
-                db, base, quote, period=period, models=models
-            )
+            item["result"] = sync_fx_rates(db, base, quote, period=period)
             item["status"] = "success"
         except Exception as exc:
             db.rollback()
