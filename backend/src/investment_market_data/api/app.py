@@ -75,6 +75,43 @@ def create_app() -> FastAPI:
     def health():
         return {"status": "ok"}
 
+    @app.get("/api/watermark")
+    def get_watermark(db: Session = Depends(get_db)):
+        latest_price_date = db.scalar(
+            select(func.max(HistoricalPrice.trade_date)).where(
+                HistoricalPrice.price_basis == "as_traded"
+            )
+        )
+        price_row_count = (
+            db.scalar(
+                select(func.count())
+                .select_from(HistoricalPrice)
+                .where(HistoricalPrice.price_basis == "as_traded")
+            )
+            or 0
+        )
+        latest_fx_at = db.scalar(select(func.max(ExchangeRate.recorded_at)))
+        fx_row_count = db.scalar(select(func.count()).select_from(ExchangeRate)) or 0
+        splits_count = (
+            db.scalar(
+                select(func.count())
+                .select_from(CorporateAction)
+                .where(
+                    CorporateAction.is_active.is_(True),
+                    CorporateAction.action_type.in_(["stock_split", "reverse_split"]),
+                )
+            )
+            or 0
+        )
+
+        return {
+            "latest_price_date": latest_price_date,
+            "price_row_count": price_row_count,
+            "latest_fx_date": latest_fx_at.date() if latest_fx_at else None,
+            "fx_row_count": fx_row_count,
+            "splits_count": splits_count,
+        }
+
     @app.get("/api/overview")
     def get_overview(db: Session = Depends(get_db)):
         asset_count = db.scalar(select(func.count()).select_from(Asset)) or 0
