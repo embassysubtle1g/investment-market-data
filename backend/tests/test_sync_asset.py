@@ -134,3 +134,45 @@ def test_sync_asset_rejects_mismatched_currency_from_fast_info(monkeypatch):
     finally:
         db.close()
         engine.dispose()
+
+
+def test_fetch_historical_data_skips_nan_ohlc_rows(monkeypatch):
+    import pandas as pd
+
+    df = pd.DataFrame(
+        [
+            {
+                "Open": 100.0,
+                "High": 101.0,
+                "Low": 99.0,
+                "Close": 100.5,
+                "Adj Close": 100.5,
+                "Volume": 1000,
+                "Dividends": 0.0,
+                "Stock Splits": 0.0,
+            },
+            {
+                "Open": 90.4,
+                "High": 92.05,
+                "Low": 90.0,
+                "Close": float("nan"),
+                "Adj Close": float("nan"),
+                "Volume": 124556,
+                "Dividends": 0.0,
+                "Stock Splits": 0.0,
+            },
+        ],
+        index=pd.to_datetime(["2026-12-07", "2026-12-08"]),
+    )
+
+    class _FakeHistoryTicker:
+        def history(self, **kwargs):
+            return df
+
+    monkeypatch.setattr(yahoo_finance.yf, "Ticker", lambda symbol: _FakeHistoryTicker())
+
+    result = yahoo_finance.fetch_historical_data("0050.TW", period="5d")
+    assert result["price_count"] == 1
+    assert len(result["prices"]) == 1
+    assert result["prices"][0]["raw_data"]["close"] == 100.5
+
