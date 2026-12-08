@@ -1,8 +1,13 @@
 from investment_market_data import (
+    Asset,
+    AssetExternalID,
+    AssetListing,
+    CorporateAction,
+    HistoricalPrice,
+    HistoricalPriceSource,
     SUPPORTED_ASSETS,
-    get_default_models,
-    get_supported_listing,
 )
+from investment_market_data.sync_service import get_supported_listing
 
 
 def test_supported_assets_taxonomy_and_listings():
@@ -30,11 +35,10 @@ def test_get_supported_listing_lookup():
     assert listing_cfg["currency"] == "TWD"
 
 
-def test_default_models_container():
-    models = get_default_models()
-    assert models.Asset.__tablename__ == "assets"
-    assert models.AssetListing.__tablename__ == "asset_listings"
-    assert models.AssetExternalID.__tablename__ == "asset_external_ids"
-    assert models.CorporateAction.__tablename__ == "corporate_actions"
-    assert models.HistoricalPriceSource.__tablename__ == "historical_price_sources"
-    assert models.HistoricalPrice.__tablename__ == "historical_prices"
+def test_core_market_data_tables():
+    assert Asset.__tablename__ == "assets"
+    assert AssetListing.__tablename__ == "asset_listings"
+    assert AssetExternalID.__tablename__ == "asset_external_ids"
+    assert CorporateAction.__tablename__ == "corporate_actions"
+    assert HistoricalPriceSource.__tablename__ == "historical_price_sources"
+    assert HistoricalPrice.__tablename__ == "historical_prices"

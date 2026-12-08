@@ -1,6 +1,5 @@
-import pytest
-
-from investment_market_data import SUPPORTED_FX_PAIRS, get_default_models
+from investment_market_data.fx_sync_service import SUPPORTED_FX_PAIRS
+from investment_market_data.models import DataProvider, ExchangeRate
 
 
 def test_supported_fx_pairs_are_valid_iso_codes():
@@ -11,7 +10,6 @@ def test_supported_fx_pairs_are_valid_iso_codes():
         assert base != quote
 
 
-def test_default_models_include_fx_tables():
-    models = get_default_models()
-    assert models.DataProvider.__tablename__ == "data_providers"
-    assert models.ExchangeRate.__tablename__ == "exchange_rates"
+def test_fx_models_table_names():
+    assert DataProvider.__tablename__ == "data_providers"
+    assert ExchangeRate.__tablename__ == "exchange_rates"

@@ -1,0 +1,86 @@
+name: Daily Market Data Sync
+
+on:
+  schedule:
+    # 台灣時間週二至週六 06:00（UTC 22:00 週一至週五，美股與台股收盤後）
+    - cron: "0 22 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      period:
+        description: "同步區間（日常用 5d，初次建置或全量補資料用 max）"
+        required: true
+        default: "5d"
+        type: choice
+        options:
+          - "5d"
+          - "1mo"
+          - "max"
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      BASE_URL: ${{ secrets.MARKET_DATA_API_URL }}
+      SYNC_KEY: ${{ secrets.SYNC_API_KEY }}
+      PERIOD: ${{ inputs.period || '5d' }}
+
+    steps:
+      - name: Validate secrets
+        run: |
+          if [ -z "$BASE_URL" ]; then
+            echo "請在 Repository Secrets 設定 MARKET_DATA_API_URL（例如 https://xxx.onrender.com）"
+            exit 1
+          fi
+
+      - name: Wake up Render service (/api/health)
+        run: |
+          BASE_URL="${BASE_URL%/}"
+          for i in $(seq 1 18); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "$BASE_URL/api/health" || true)
+            if [ "$code" = "200" ]; then
+              echo "Service is awake (attempt $i)."
+              exit 0
+            fi
+            echo "Waiting for Render cold start (attempt $i, status=$code)..."
+            sleep 10
+          done
+          echo "Render service failed to wake up in time."
+          exit 1
+
+      - name: Trigger async sync and poll until finished
+        run: |
+          BASE_URL="${BASE_URL%/}"
+          AUTH_HEADER=()
+          if [ -n "$SYNC_KEY" ]; then
+            AUTH_HEADER=(-H "X-Sync-Key: $SYNC_KEY")
+          fi
+
+          resp=$(curl -sf -X POST "$BASE_URL/api/sync/daily" \
+            -H "Content-Type: application/json" \
+            "${AUTH_HEADER[@]}" \
+            -d "{\"period\": \"$PERIOD\"}")
+
+          echo "Triggered: $resp"
+          job_id=$(echo "$resp" | jq -r '.job_id')
+          if [ -z "$job_id" ] || [ "$job_id" = "null" ]; then
+            echo "Failed to get job_id"
+            exit 1
+          fi
+
+          for i in $(seq 1 60); do
+            sleep 5
+            status_json=$(curl -sf "$BASE_URL/api/sync/status/$job_id" "${AUTH_HEADER[@]}")
+            job_status=$(echo "$status_json" | jq -r '.status')
+            echo "Poll $i: status=$job_status"
+
+            if [ "$job_status" = "success" ]; then
+              echo "$status_json" | jq '{status, assets: .assets | {total, success_count, failed_count}, fx: .fx | {total, success_count, failed_count}}'
+              exit 0
+            elif [ "$job_status" = "partial_success" ] || [ "$job_status" = "failed" ]; then
+              echo "$status_json" | jq .
+              exit 1
+            fi
+          done
+
+          echo "Sync job timed out after polling."
+          exit 1

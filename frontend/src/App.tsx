@@ -6,9 +6,7 @@ import {
   getFxSeries,
   getListingPrices,
   getOverview,
-  triggerInitialize,
-  triggerNormalizePrices,
-  triggerSyncAsset,
+  triggerDailySync,
   triggerSyncFx,
   triggerSyncPrices,
   type CorporateActionItem,
@@ -437,14 +435,14 @@ export default function App() {
                 className="btn-primary"
                 disabled={busyAction !== null}
                 onClick={() =>
-                  runSync(`初始化全部商品與歷史行情 (${syncPeriod})`, () =>
-                    triggerInitialize(syncPeriod)
+                  runSync(`背景整批同步商品與匯率 (${syncPeriod})`, () =>
+                    triggerDailySync(syncPeriod)
                   )
                 }
               >
-                {busyAction === `初始化全部商品與歷史行情 (${syncPeriod})`
+                {busyAction === `背景整批同步商品與匯率 (${syncPeriod})`
                   ? "同步中..."
-                  : `初始化全部商品與行情 (${syncPeriod})`}
+                  : `整批同步商品與匯率 (${syncPeriod})`}
               </button>
               <button
                 className="btn-secondary"
@@ -541,34 +539,12 @@ export default function App() {
                             className="btn-secondary"
                             disabled={busyAction !== null}
                             onClick={() =>
-                              runSync(`同步主檔 ${item.symbol}`, () =>
-                                triggerSyncAsset(item.symbol)
-                              )
-                            }
-                          >
-                            主檔
-                          </button>
-                          <button
-                            className="btn-secondary"
-                            disabled={busyAction !== null || !item.is_synced}
-                            onClick={() =>
-                              runSync(`抓取股價 ${item.symbol} (${syncPeriod})`, () =>
+                              runSync(`同步 ${item.symbol} (${syncPeriod})`, () =>
                                 triggerSyncPrices(item.symbol, syncPeriod)
                               )
                             }
                           >
-                            抓股價
-                          </button>
-                          <button
-                            className="btn-secondary"
-                            disabled={busyAction !== null || !item.is_synced}
-                            onClick={() =>
-                              runSync(`標準化 ${item.symbol}`, () =>
-                                triggerNormalizePrices(item.symbol)
-                              )
-                            }
-                          >
-                            標準化
+                            同步
                           </button>
                           {item.listing_id !== null && (
                             <button
