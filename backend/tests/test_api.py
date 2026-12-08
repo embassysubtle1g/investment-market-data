@@ -6,6 +6,7 @@ def test_api_app_routes_registered():
     app = create_app()
     paths = {route.path for route in app.routes}
     assert "/api/health" in paths
+    assert "/api/watermark" in paths
     assert "/api/overview" in paths
     assert "/api/assets" in paths
     assert "/api/assets/listings" in paths
