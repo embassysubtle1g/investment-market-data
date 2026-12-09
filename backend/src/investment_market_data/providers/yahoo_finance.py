@@ -1,9 +1,27 @@
 from datetime import datetime, timezone
 from decimal import Decimal
+import time
 from typing import Any
 
 import pandas as pd
 import yfinance as yf
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "too many requests" in msg or "rate limit" in msg or "429" in msg
+
+
+def _fetch_history_with_retry(ticker: Any, **kwargs: Any):
+    delays = (2.0, 5.0)
+    for attempt in range(len(delays) + 1):
+        try:
+            return ticker.history(**kwargs)
+        except Exception as exc:
+            if attempt < len(delays) and _is_rate_limit_error(exc):
+                time.sleep(delays[attempt])
+                continue
+            raise
 
 
 def _read_fast_info_value(fast_info: Any, *keys: str) -> Any:
@@ -115,7 +133,8 @@ def fetch_historical_data(
 
     ticker = yf.Ticker(symbol)
 
-    history = ticker.history(
+    history = _fetch_history_with_retry(
+        ticker,
         period=period,
         interval="1d",
         auto_adjust=False,
@@ -224,7 +243,8 @@ def fetch_fx_historical_data(
     fx_symbol = f"{base}{quote}=X"
     ticker = yf.Ticker(fx_symbol)
 
-    history = ticker.history(
+    history = _fetch_history_with_retry(
+        ticker,
         period=period,
         interval="1d",
         auto_adjust=False,
