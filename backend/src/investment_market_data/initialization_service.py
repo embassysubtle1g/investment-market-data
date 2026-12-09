@@ -1,5 +1,7 @@
+import time
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from investment_market_data.historical_price_normalization_service import (
@@ -8,6 +10,7 @@ from investment_market_data.historical_price_normalization_service import (
 from investment_market_data.historical_price_sync_service import (
     sync_historical_prices,
 )
+from investment_market_data.models import AssetExternalID
 from investment_market_data.supported_assets import SUPPORTED_ASSETS
 from investment_market_data.sync_service import sync_asset
 
@@ -21,11 +24,11 @@ def initialize_market_data(
     批次同步市場資料。
 
     執行順序：
-    1. 依照系統設定建立或更新商品資料
+    1. 若商品尚未建立外部代碼對應，建立或更新商品資料（已存在則略過以節省 Yahoo API 配額）
     2. 同步歷史價格及公司行動
     3. 標準化歷史價格
 
-    單一商品失敗不影響其他商品。
+    單一商品失敗不影響其他商品，且每次請求間隔 1 秒避免觸發限流。
     """
 
     target_symbols = (
@@ -46,7 +49,10 @@ def initialize_market_data(
 
     results = []
 
-    for symbol in target_symbols:
+    for idx, symbol in enumerate(target_symbols):
+        if idx > 0:
+            time.sleep(1.0)
+
         item: dict[str, Any] = {
             "symbol": symbol,
             "status": "failed",
@@ -55,7 +61,19 @@ def initialize_market_data(
         }
 
         try:
-            item["steps"]["asset"] = sync_asset(db, symbol)
+            existing_ext = db.scalar(
+                select(AssetExternalID.id).where(
+                    AssetExternalID.provider == "yahoo_finance",
+                    AssetExternalID.identifier_type == "SYMBOL",
+                    AssetExternalID.external_id == symbol,
+                    AssetExternalID.is_active.is_(True),
+                )
+            )
+            if existing_ext is None:
+                item["steps"]["asset"] = sync_asset(db, symbol)
+            else:
+                item["steps"]["asset"] = {"action": "skipped_existing", "symbol": symbol}
+
             item["steps"]["historical_prices"] = sync_historical_prices(
                 db, symbol, period=period
             )

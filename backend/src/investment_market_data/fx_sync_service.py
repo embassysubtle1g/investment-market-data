@@ -1,3 +1,4 @@
+import time
 from typing import Any
 
 from sqlalchemy import select
@@ -132,7 +133,9 @@ def initialize_fx_rates(
         raise ValueError("沒有可同步的幣別對")
 
     results = []
-    for base, quote in target_pairs:
+    for idx, (base, quote) in enumerate(target_pairs):
+        if idx > 0:
+            time.sleep(1.0)
         item: dict[str, Any] = {
             "pair": f"{base.upper()}/{quote.upper()}",
             "status": "failed",
