@@ -30,6 +30,7 @@ from investment_market_data.historical_price_sync_service import (
     sync_historical_prices,
 )
 from investment_market_data.initialization_service import initialize_market_data
+from investment_market_data.lookup_service import lookup_asset
 from investment_market_data.models import (
     Asset,
     AssetListing,
@@ -39,7 +40,12 @@ from investment_market_data.models import (
     HistoricalPriceSource,
     SyncJob,
 )
-from investment_market_data.supported_assets import SUPPORTED_ASSETS
+from investment_market_data.seed_service import (
+    VALID_ASSET_TYPES,
+    VALID_SECURITY_TYPES,
+    register_asset_master,
+    seed_supported_assets,
+)
 from investment_market_data.sync_service import sync_asset
 
 
@@ -52,6 +58,59 @@ class SyncFxRequest(BaseModel):
     base_currency: str | None = None
     quote_currency: str | None = None
     period: str = "5d"
+
+
+class AssetRegisterAssetPayload(BaseModel):
+    asset_type: str
+    security_type: str
+    name: str
+    country_code: str | None = None
+    isin: str | None = None
+    is_manual_override: bool = False
+
+
+class AssetRegisterListingPayload(BaseModel):
+    exchange_mic: str
+    symbol: str
+    currency: str
+    is_primary: bool = True
+    is_sync_enabled: bool = True
+    is_manual_override: bool = False
+
+
+class AssetIdentifierPayload(BaseModel):
+    owner: str = "listing"
+    provider: str
+    identifier_type: str
+    external_id: str
+
+
+class RegisterAssetRequest(BaseModel):
+    asset: AssetRegisterAssetPayload
+    listing: AssetRegisterListingPayload
+    identifiers: list[AssetIdentifierPayload] = []
+    sync_historical_prices: bool = True
+    period: str = "max"
+
+
+class PatchAssetRequest(BaseModel):
+    name: str | None = None
+    asset_type: str | None = None
+    security_type: str | None = None
+    country_code: str | None = None
+    isin: str | None = None
+    is_active: bool | None = None
+    is_manual_override: bool | None = None
+
+
+class PatchListingRequest(BaseModel):
+    symbol: str | None = None
+    exchange_mic: str | None = None
+    currency: str | None = None
+    is_primary: bool | None = None
+    is_active: bool | None = None
+    is_sync_enabled: bool | None = None
+    is_manual_override: bool | None = None
 
 
 def verify_sync_key(
@@ -161,13 +220,20 @@ def create_app() -> FastAPI:
         listing_ids: str | None = Query(default=None),
         symbol: str | None = Query(default=None),
         is_synced: bool | None = Query(default=None),
+        include_inactive: bool = Query(default=False),
         db: Session = Depends(get_db),
     ):
+        if is_synced is False:
+            return {"items": []}
+
         stmt = (
             select(AssetListing, Asset)
             .join(Asset, Asset.id == AssetListing.asset_id)
             .order_by(AssetListing.symbol.asc())
         )
+        if not include_inactive:
+            stmt = stmt.where(Asset.is_active.is_(True), AssetListing.is_active.is_(True))
+
         if listing_ids is not None:
             try:
                 ids = _parse_csv_ints(listing_ids)
@@ -180,11 +246,8 @@ def create_app() -> FastAPI:
             stmt = stmt.where(func.upper(AssetListing.symbol) == symbol.strip().upper())
 
         rows = db.execute(stmt).all()
-        db_by_symbol: dict[str, dict] = {}
-        items: list[dict] = []
-
-        for listing, asset in rows:
-            item = {
+        items = [
+            {
                 "listing_id": listing.id,
                 "asset_id": asset.id,
                 "symbol": listing.symbol,
@@ -196,40 +259,144 @@ def create_app() -> FastAPI:
                 "isin": asset.isin,
                 "country_code": asset.country_code,
                 "is_primary": listing.is_primary,
+                "is_active": listing.is_active and asset.is_active,
+                "is_sync_enabled": listing.is_sync_enabled,
+                "is_manual_override": listing.is_manual_override or asset.is_manual_override,
                 "is_synced": True,
             }
-            db_by_symbol[listing.symbol.upper()] = item
-            if is_synced is None or is_synced is True:
-                items.append(item)
-
-        if listing_ids is None and (is_synced is None or is_synced is False):
-            target_sym = symbol.strip().upper() if symbol is not None else None
-            for cfg in SUPPORTED_ASSETS.values():
-                asset_cfg = cfg["asset"]
-                for l_cfg in cfg["listings"]:
-                    sym = l_cfg["symbol"].upper()
-                    if target_sym and sym != target_sym:
-                        continue
-                    if sym not in db_by_symbol:
-                        items.append(
-                            {
-                                "listing_id": None,
-                                "asset_id": None,
-                                "symbol": l_cfg["symbol"],
-                                "name": asset_cfg["name"],
-                                "asset_type": asset_cfg["asset_type"],
-                                "security_type": asset_cfg["security_type"],
-                                "exchange_mic": l_cfg["exchange_mic"],
-                                "currency": l_cfg["currency"],
-                                "isin": asset_cfg.get("isin"),
-                                "country_code": asset_cfg.get("country_code"),
-                                "is_primary": bool(l_cfg.get("is_primary", False)),
-                                "is_synced": False,
-                            }
-                        )
-
-        items.sort(key=lambda x: (not x["is_synced"], x["symbol"]))
+            for listing, asset in rows
+        ]
         return {"items": items}
+
+    @app.get(
+        "/api/assets/lookup",
+        dependencies=[Depends(verify_sync_key)],
+    )
+    def lookup_asset_endpoint(symbol: str = Query(..., min_length=1)):
+        try:
+            return lookup_asset(symbol)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post(
+        "/api/assets/register",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(verify_sync_key)],
+    )
+    def register_asset_endpoint(
+        payload: RegisterAssetRequest,
+        db: Session = Depends(get_db),
+    ):
+        try:
+            reg = register_asset_master(
+                db,
+                asset_data=payload.asset.model_dump(),
+                listing_data=payload.listing.model_dump(),
+                identifiers=[ident.model_dump() for ident in payload.identifiers],
+            )
+            steps: dict[str, object] = {"register": reg}
+            if payload.sync_historical_prices:
+                steps["historical_prices"] = sync_historical_prices(
+                    db, reg["symbol"], period=payload.period
+                )
+                steps["normalization"] = normalize_historical_prices(db, reg["symbol"])
+            return {"status": "success", **reg, "steps": steps}
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post(
+        "/api/assets/seed",
+        dependencies=[Depends(verify_sync_key)],
+    )
+    def seed_assets_endpoint(db: Session = Depends(get_db)):
+        return {"status": "success", **seed_supported_assets(db)}
+
+    @app.patch(
+        "/api/assets/listings/{listing_id}",
+        dependencies=[Depends(verify_sync_key)],
+    )
+    def patch_listing_endpoint(
+        listing_id: int,
+        payload: PatchListingRequest,
+        db: Session = Depends(get_db),
+    ):
+        listing = db.get(AssetListing, listing_id)
+        if listing is None:
+            raise HTTPException(status_code=404, detail="找不到指定的商品掛牌")
+
+        updates = payload.model_dump(exclude_unset=True)
+        if "symbol" in updates and updates["symbol"] is not None:
+            updates["symbol"] = updates["symbol"].strip().upper()
+        if "exchange_mic" in updates and updates["exchange_mic"] is not None:
+            mic = updates["exchange_mic"].strip().upper()
+            if len(mic) != 4:
+                raise HTTPException(status_code=400, detail="exchange_mic 必須為 4 碼")
+            updates["exchange_mic"] = mic
+        if "currency" in updates and updates["currency"] is not None:
+            cur = updates["currency"].strip().upper()
+            if len(cur) != 3:
+                raise HTTPException(status_code=400, detail="currency 必須為 3 碼")
+            updates["currency"] = cur
+
+        for field, value in updates.items():
+            setattr(listing, field, value)
+
+        db.commit()
+        db.refresh(listing)
+        return {
+            "listing_id": listing.id,
+            "asset_id": listing.asset_id,
+            "symbol": listing.symbol,
+            "exchange_mic": listing.exchange_mic,
+            "currency": listing.currency,
+            "is_primary": listing.is_primary,
+            "is_active": listing.is_active,
+            "is_sync_enabled": listing.is_sync_enabled,
+            "is_manual_override": listing.is_manual_override,
+        }
+
+    @app.patch(
+        "/api/assets/{asset_id}",
+        dependencies=[Depends(verify_sync_key)],
+    )
+    def patch_asset_endpoint(
+        asset_id: int,
+        payload: PatchAssetRequest,
+        db: Session = Depends(get_db),
+    ):
+        asset = db.get(Asset, asset_id)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="找不到指定的商品主檔")
+
+        updates = payload.model_dump(exclude_unset=True)
+        if "asset_type" in updates and updates["asset_type"] not in VALID_ASSET_TYPES:
+            raise HTTPException(status_code=400, detail="不支援的 asset_type")
+        if "security_type" in updates and updates["security_type"] not in VALID_SECURITY_TYPES:
+            raise HTTPException(status_code=400, detail="不支援的 security_type")
+        if "country_code" in updates and updates["country_code"] is not None:
+            cc = updates["country_code"].strip().upper()
+            if len(cc) != 2:
+                raise HTTPException(status_code=400, detail="country_code 必須為 2 碼")
+            updates["country_code"] = cc
+        if "isin" in updates and updates["isin"] is not None:
+            updates["isin"] = updates["isin"].strip().upper()
+
+        for field, value in updates.items():
+            setattr(asset, field, value)
+
+        db.commit()
+        db.refresh(asset)
+        return {
+            "asset_id": asset.id,
+            "name": asset.name,
+            "asset_type": asset.asset_type,
+            "security_type": asset.security_type,
+            "country_code": asset.country_code,
+            "isin": asset.isin,
+            "is_active": asset.is_active,
+            "is_manual_override": asset.is_manual_override,
+        }
 
     @app.get("/api/prices/latest")
     def get_latest_prices_batch(

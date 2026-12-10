@@ -10,9 +10,27 @@ from investment_market_data.historical_price_normalization_service import (
 from investment_market_data.historical_price_sync_service import (
     sync_historical_prices,
 )
-from investment_market_data.models import AssetExternalID
-from investment_market_data.supported_assets import SUPPORTED_ASSETS
+from investment_market_data.models import Asset, AssetExternalID, AssetListing
+from investment_market_data.seed_service import seed_supported_assets
 from investment_market_data.sync_service import sync_asset
+
+
+def _get_sync_enabled_symbols(db: Session) -> list[str]:
+    total_listings = db.scalar(select(AssetListing.id).limit(1))
+    if total_listings is None:
+        seed_supported_assets(db)
+
+    rows = db.scalars(
+        select(AssetListing.symbol)
+        .join(Asset, Asset.id == AssetListing.asset_id)
+        .where(
+            Asset.is_active.is_(True),
+            AssetListing.is_active.is_(True),
+            AssetListing.is_sync_enabled.is_(True),
+        )
+        .order_by(AssetListing.symbol.asc())
+    ).all()
+    return [sym.strip().upper() for sym in rows]
 
 
 def initialize_market_data(
@@ -34,11 +52,7 @@ def initialize_market_data(
     target_symbols = (
         [symbol.strip().upper() for symbol in symbols]
         if symbols is not None
-        else [
-            listing["symbol"].upper()
-            for asset in SUPPORTED_ASSETS.values()
-            for listing in asset["listings"]
-        ]
+        else _get_sync_enabled_symbols(db)
     )
 
     if not target_symbols:
