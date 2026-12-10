@@ -33,6 +33,7 @@ from investment_market_data.initialization_service import initialize_market_data
 from investment_market_data.lookup_service import lookup_asset
 from investment_market_data.models import (
     Asset,
+    AssetExternalID,
     AssetListing,
     CorporateAction,
     ExchangeRate,
@@ -43,6 +44,7 @@ from investment_market_data.models import (
 from investment_market_data.seed_service import (
     VALID_ASSET_TYPES,
     VALID_SECURITY_TYPES,
+    _upsert_external_id,
     register_asset_master,
     seed_supported_assets,
 )
@@ -113,6 +115,27 @@ class PatchListingRequest(BaseModel):
     is_manual_override: bool | None = None
 
 
+class CreateAssetIdentifierRequest(BaseModel):
+    owner: str = "asset"
+    listing_id: int | None = None
+    provider: str
+    identifier_type: str
+    external_id: str
+
+
+def _serialize_identifier(row: AssetExternalID) -> dict:
+    return {
+        "id": row.id,
+        "asset_id": row.asset_id,
+        "listing_id": row.listing_id,
+        "owner": "asset" if row.asset_id is not None else "listing",
+        "provider": row.provider,
+        "identifier_type": row.identifier_type,
+        "external_id": row.external_id,
+        "is_active": row.is_active,
+    }
+
+
 def verify_sync_key(
     x_sync_key: str | None = Header(default=None, alias="X-Sync-Key"),
 ) -> None:
@@ -177,6 +200,13 @@ def create_app() -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"status": "ok", "service": "investment-market-data"}
+
+    @app.get(
+        "/api/admin/verify",
+        dependencies=[Depends(verify_sync_key)],
+    )
+    def verify_admin_key():
+        return {"verified": True}
 
     @app.get("/api/watermark")
     def get_watermark(db: Session = Depends(get_db)):
@@ -396,6 +426,131 @@ def create_app() -> FastAPI:
             "isin": asset.isin,
             "is_active": asset.is_active,
             "is_manual_override": asset.is_manual_override,
+        }
+
+    @app.get("/api/assets/{asset_id}/identifiers")
+    def list_asset_identifiers(
+        asset_id: int,
+        include_inactive: bool = Query(default=False),
+        db: Session = Depends(get_db),
+    ):
+        asset = db.get(Asset, asset_id)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="找不到指定的商品主檔")
+
+        listing_ids = list(
+            db.scalars(select(AssetListing.id).where(AssetListing.asset_id == asset_id)).all()
+        )
+        ownership_filter = AssetExternalID.asset_id == asset_id
+        if listing_ids:
+            ownership_filter = ownership_filter | AssetExternalID.listing_id.in_(listing_ids)
+
+        stmt = select(AssetExternalID).where(ownership_filter).order_by(AssetExternalID.id.asc())
+        if not include_inactive:
+            stmt = stmt.where(AssetExternalID.is_active.is_(True))
+
+        rows = db.scalars(stmt).all()
+        return {
+            "asset_id": asset.id,
+            "items": [_serialize_identifier(row) for row in rows],
+        }
+
+    @app.post(
+        "/api/assets/{asset_id}/identifiers",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(verify_sync_key)],
+    )
+    def create_asset_identifier(
+        asset_id: int,
+        payload: CreateAssetIdentifierRequest,
+        db: Session = Depends(get_db),
+    ):
+        asset = db.get(Asset, asset_id)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="找不到指定的商品主檔")
+
+        owner = payload.owner.strip().lower()
+        if owner not in {"asset", "listing"}:
+            raise HTTPException(status_code=400, detail="owner 必須為 asset 或 listing")
+
+        provider = payload.provider.strip().lower()
+        identifier_type = payload.identifier_type.strip().upper()
+        external_id = payload.external_id.strip()
+        if not provider or not identifier_type or not external_id:
+            raise HTTPException(
+                status_code=400,
+                detail="provider、identifier_type 與 external_id 皆不可為空",
+            )
+
+        if owner == "asset":
+            owner_id = asset.id
+        else:
+            if payload.listing_id is None:
+                raise HTTPException(status_code=400, detail="owner 為 listing 時必須提供 listing_id")
+            listing = db.get(AssetListing, payload.listing_id)
+            if listing is None or listing.asset_id != asset.id:
+                raise HTTPException(status_code=404, detail="找不到屬於此商品的掛牌")
+            owner_id = listing.id
+
+        try:
+            created = _upsert_external_id(
+                db,
+                owner=owner,
+                owner_id=owner_id,
+                provider=provider,
+                identifier_type=identifier_type,
+                external_id=external_id,
+            )
+            db.commit()
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        row = db.scalar(
+            select(AssetExternalID).where(
+                AssetExternalID.provider == provider,
+                AssetExternalID.identifier_type == identifier_type,
+                AssetExternalID.external_id == external_id,
+                AssetExternalID.is_active.is_(True),
+            )
+        )
+        return {
+            "created": created,
+            "item": _serialize_identifier(row) if row is not None else None,
+        }
+
+    @app.delete(
+        "/api/assets/{asset_id}/identifiers/{identifier_id}",
+        dependencies=[Depends(verify_sync_key)],
+    )
+    def deactivate_asset_identifier(
+        asset_id: int,
+        identifier_id: int,
+        db: Session = Depends(get_db),
+    ):
+        asset = db.get(Asset, asset_id)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="找不到指定的商品主檔")
+
+        ident = db.get(AssetExternalID, identifier_id)
+        if ident is None:
+            raise HTTPException(status_code=404, detail="找不到指定的外部識別碼")
+
+        belongs_to_asset = ident.asset_id == asset_id
+        if not belongs_to_asset and ident.listing_id is not None:
+            listing = db.get(AssetListing, ident.listing_id)
+            belongs_to_asset = listing is not None and listing.asset_id == asset_id
+
+        if not belongs_to_asset:
+            raise HTTPException(status_code=404, detail="找不到屬於此商品的外部識別碼")
+
+        ident.is_active = False
+        db.commit()
+        db.refresh(ident)
+        return {
+            "status": "deactivated",
+            "id": ident.id,
+            "is_active": ident.is_active,
         }
 
     @app.get("/api/prices/latest")
