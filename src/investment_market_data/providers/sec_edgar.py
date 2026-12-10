@@ -32,9 +32,16 @@ def _load_sec_ticker_map(timeout: float = 10.0) -> dict[str, dict[str, Any]]:
 
     user_agent = os.getenv(
         "SEC_USER_AGENT",
-        "InvestmentMarketData/0.2 (contact@investment-market-data.local)",
+        "WealthPortalMarketData admin@wealthportal.app",
     )
-    with httpx.Client(timeout=timeout, headers={"User-Agent": user_agent}) as client:
+    with httpx.Client(
+        timeout=timeout,
+        headers={
+            "User-Agent": user_agent,
+            "Accept-Encoding": "gzip, deflate",
+            "Accept": "application/json",
+        },
+    ) as client:
         resp = client.get(SEC_TICKERS_EXCHANGE_URL)
         resp.raise_for_status()
         payload = resp.json()
