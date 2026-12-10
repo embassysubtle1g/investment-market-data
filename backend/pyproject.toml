@@ -9,6 +9,7 @@ description = "金融市場資料微服務：商品主檔識別、外部代碼�
 requires-python = ">=3.11"
 dependencies = [
     "SQLAlchemy>=2.0,<3.0",
+    "alembic>=1.13",
     "yfinance>=1.0",
     "pandas>=2.0",
     "psycopg[binary]>=3.1",
