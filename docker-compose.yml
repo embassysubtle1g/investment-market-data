@@ -16,7 +16,7 @@ services:
       retries: 10
 
   market_data_api:
-    build: ./backend
+    build: .
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@market_data_db:5432/${POSTGRES_DB:-market_data_db}
     ports:

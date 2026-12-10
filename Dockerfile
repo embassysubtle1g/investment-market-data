@@ -2,10 +2,10 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-COPY backend/pyproject.toml ./
-COPY backend/alembic.ini ./
-COPY backend/alembic ./alembic
-COPY backend/src ./src
+COPY pyproject.toml ./
+COPY alembic.ini ./
+COPY alembic ./alembic
+COPY src ./src
 
 RUN pip install --no-cache-dir .
 
