@@ -282,13 +282,15 @@ def sync_asset(
             db.flush()
             created = True
 
-        for field, value in asset_data.items():
-            if field == "isin" and value is None and asset.isin is not None:
-                continue
-            setattr(asset, field, value)
+        if not getattr(asset, "is_manual_override", False):
+            for field, value in asset_data.items():
+                if field == "isin" and value is None and asset.isin is not None:
+                    continue
+                setattr(asset, field, value)
 
-        listing.currency = currency
-        listing.is_primary = listing_config["is_primary"]
+        if not getattr(listing, "is_manual_override", False):
+            listing.currency = currency
+            listing.is_primary = listing_config["is_primary"]
 
         external_id_ids = []
 

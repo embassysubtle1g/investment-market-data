@@ -102,6 +102,7 @@ investment-market-data sync-fx                           # 初始化全部支援
 
 - **健康檢查與狀態**：`GET /api/health`、`GET /api/watermark`
 - **商品查詢**：`GET /api/assets`
+- **商品主檔管理（需帶 `X-Sync-Key` 標頭）**：`GET /api/assets/lookup`、`POST /api/assets/register`、`POST /api/assets/seed`、`PATCH /api/assets/{asset_id}`、`PATCH /api/assets/listings/{listing_id}`
 - **價格與公司行動**：`GET /api/prices/latest`、`GET /api/prices/series`、`GET /api/corporate-actions`
 - **匯率查詢**：`GET /api/fx/pairs`、`GET /api/fx/rates`、`GET /api/fx/series`
 - **資料同步觸發（需帶 `X-Sync-Key` 標頭）**：`POST /api/sync/daily`、`GET /api/sync/status/{job_id}`、`POST /api/sync/prices/{symbol}`、`POST /api/sync/fx`

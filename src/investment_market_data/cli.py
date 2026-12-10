@@ -18,6 +18,8 @@ from investment_market_data.historical_price_sync_service import (
     sync_historical_prices,
 )
 from investment_market_data.initialization_service import initialize_market_data
+from investment_market_data.lookup_service import lookup_asset
+from investment_market_data.seed_service import seed_supported_assets
 from investment_market_data.sync_service import sync_asset
 
 
@@ -42,6 +44,11 @@ def main(argv: list[str] | None = None) -> int:
     init_parser = subparsers.add_parser("init", help="初始化商品主檔與歷史價格")
     init_parser.add_argument("--symbols", nargs="*", default=None)
     init_parser.add_argument("--period", default="max")
+
+    subparsers.add_parser("seed", help="將初始支援商品清單匯入資料庫")
+
+    lookup_parser = subparsers.add_parser("lookup", help="交叉查詢商品主檔建議資料（不寫入資料庫）")
+    lookup_parser.add_argument("symbol")
 
     asset_parser = subparsers.add_parser("sync-asset", help="同步單一商品主檔")
     asset_parser.add_argument("symbol")
@@ -77,10 +84,16 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
+    if args.command == "lookup":
+        print(json.dumps(lookup_asset(args.symbol), ensure_ascii=False, indent=2, default=str))
+        return 0
+
     engine, db = _get_session()
     try:
         if args.command == "init":
             result = initialize_market_data(db, symbols=args.symbols, period=args.period)
+        elif args.command == "seed":
+            result = seed_supported_assets(db)
         elif args.command == "sync-asset":
             result = sync_asset(db, args.symbol)
         elif args.command == "sync-prices":

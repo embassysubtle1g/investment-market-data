@@ -8,6 +8,11 @@ def test_api_app_routes_registered():
     assert "/api/health" in paths
     assert "/api/watermark" in paths
     assert "/api/assets" in paths
+    assert "/api/assets/lookup" in paths
+    assert "/api/assets/register" in paths
+    assert "/api/assets/seed" in paths
+    assert "/api/assets/{asset_id}" in paths
+    assert "/api/assets/listings/{listing_id}" in paths
     assert "/api/prices/latest" in paths
     assert "/api/prices/series" in paths
     assert "/api/corporate-actions" in paths
