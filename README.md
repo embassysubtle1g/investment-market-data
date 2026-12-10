@@ -17,6 +17,8 @@
 ```text
 investment-market-data/
 ├── backend/
+│   ├── alembic/                      # Alembic 資料庫遷移腳本
+│   ├── alembic.ini
 │   ├── src/investment_market_data/   # 市場資料核心與 FastAPI 微服務 (:8001)
 │   ├── tests/                        # 單元與 API 測試
 │   ├── pyproject.toml
@@ -38,7 +40,7 @@ docker compose up --build
 
 會自動啟動：
 - `market_data_db`（PostgreSQL 16，對外對應 Port `5433`）
-- `market_data_api`（FastAPI，Port `8001`，啟動時自動建表）
+- `market_data_api`（FastAPI，Port `8001`，啟動時自動執行 `alembic upgrade head`）
 - `market_data_frontend`（React 管理後台，Port `5174`）
 
 ---
@@ -59,9 +61,9 @@ cp .env.example .env
 
 # 3) 安裝後端與 API 伺服器相依套件
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e "./backend[api,dev]"
+pip install -e "./backend[dev]"
 
-# 4) 自動讀取 .env 設定 PostgreSQL 密碼、建立資料庫與資料表（全新資料庫執行一次即可）
+# 4) 自動讀取 .env 設定 PostgreSQL 密碼、建立資料庫並執行 Alembic 遷移
 eval "$(python3 -c "
 import os, shlex
 from sqlalchemy.engine import make_url
@@ -74,7 +76,7 @@ print(f'DB_NAME={shlex.quote(u.database or \"market_data_db\")}')
 ")"
 sudo -u postgres psql -v ON_ERROR_STOP=1 -c "ALTER USER \"$DB_USER\" WITH PASSWORD '$DB_PASS';"
 sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname = '$DB_NAME'" | grep -q 1 || sudo -u postgres psql -c "CREATE DATABASE \"$DB_NAME\";"
-python3 -c "import os; from sqlalchemy import create_engine; from investment_market_data.env import load_dotenv_if_present; from investment_market_data.models import MarketDataBase; load_dotenv_if_present(); MarketDataBase.metadata.create_all(create_engine(os.environ['DATABASE_URL']))"
+(cd backend && alembic upgrade head)
 
 # 5) 啟動 FastAPI 微服務（自動讀取 .env；開 8001/docs 可看 Swagger API 文件）
 investment-market-data serve --port 8001
@@ -109,17 +111,17 @@ investment-market-data sync-fx                           # 初始化全部支援
 
 ## 微服務 HTTP API 一覽
 
-- **健康檢查與總覽**：`GET /api/health`、`GET /api/overview`
-- **商品查詢**：`GET /api/assets`、`GET /api/assets/listings`、`GET /api/assets/resolve`
-- **價格與公司行動**：`GET /api/assets/{listing_id}/prices`、`GET /api/prices/latest`、`GET /api/prices/series`、`GET /api/corporate-actions`、`GET /api/corporate-actions/splits`
-- **匯率查詢與換算**：`GET /api/fx/pairs`、`GET /api/fx`、`GET /api/fx/rate`、`GET /api/fx/rates`、`GET /api/fx/series`
-- **資料同步觸發**：`POST /api/sync/initialize`、`POST /api/sync/assets/{symbol}`、`POST /api/sync/prices/{symbol}`、`POST /api/sync/normalize/{symbol}`、`POST /api/sync/fx`
+- **健康檢查與狀態**：`GET /api/health`、`GET /api/watermark`
+- **商品查詢**：`GET /api/assets`
+- **價格與公司行動**：`GET /api/prices/latest`、`GET /api/prices/series`、`GET /api/corporate-actions`
+- **匯率查詢**：`GET /api/fx/pairs`、`GET /api/fx/rates`、`GET /api/fx/series`
+- **資料同步觸發（需帶 `X-Sync-Key` 標頭）**：`POST /api/sync/daily`、`GET /api/sync/status/{job_id}`、`POST /api/sync/prices/{symbol}`、`POST /api/sync/fx`
 
 ---
 
 ## 測試
 
 ```bash
-pip install -e "./backend[api,dev]"
+pip install -e "./backend[dev]"
 cd backend && pytest -v
 ```
