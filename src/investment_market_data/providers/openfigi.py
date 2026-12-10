@@ -54,31 +54,43 @@ def lookup_openfigi(
     if api_key:
         headers["X-OPENFIGI-APIKEY"] = api_key
 
-    job: dict[str, Any]
+    jobs: list[dict[str, Any]] = []
     if isin:
-        job = {"idType": "ID_ISIN", "idValue": isin.strip().upper()}
+        base_job = {"idType": "ID_ISIN", "idValue": isin.strip().upper()}
+        if mic_code:
+            jobs.append({**base_job, "micCode": mic_code.strip().upper()})
+        jobs.append(base_job)
     else:
-        job = {"idType": "TICKER", "idValue": _strip_exchange_suffix(symbol)}
-    if mic_code:
-        job["micCode"] = mic_code.strip().upper()
+        ticker_val = _strip_exchange_suffix(symbol)
+        base_job = {"idType": "TICKER", "idValue": ticker_val}
+        if mic_code:
+            jobs.append({**base_job, "micCode": mic_code.strip().upper()})
+        if "." not in symbol or symbol.strip().upper().endswith((".A", ".B", ".C")):
+            jobs.append({**base_job, "exchCode": "US"})
+        jobs.append(base_job)
+
+    data: list[dict[str, Any]] | None = None
+    last_warning: str | None = None
 
     try:
         with httpx.Client(timeout=timeout, headers=headers) as client:
-            resp = client.post(OPENFIGI_MAPPING_URL, json=[job])
-            resp.raise_for_status()
-            payload = resp.json()
+            for job in jobs:
+                resp = client.post(OPENFIGI_MAPPING_URL, json=[job])
+                resp.raise_for_status()
+                payload = resp.json()
+                if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+                    first_result = payload[0]
+                    if first_result.get("data"):
+                        data = first_result["data"]
+                        break
+                    last_warning = first_result.get("error") or first_result.get("warning")
     except Exception as exc:
         return {"matched": False, "error": str(exc)}
 
-    if not isinstance(payload, list) or not payload:
-        return {"matched": False}
-
-    first_result = payload[0]
-    data = first_result.get("data") if isinstance(first_result, dict) else None
     if not data:
         return {
             "matched": False,
-            "warning": first_result.get("error") if isinstance(first_result, dict) else None,
+            "warning": last_warning,
         }
 
     # 優先挑選 Common Stock / ETP / ADR 等主要證券類型

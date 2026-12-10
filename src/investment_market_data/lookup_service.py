@@ -91,6 +91,8 @@ def lookup_asset(symbol: str) -> dict[str, Any]:
         warnings.append(f"Yahoo Finance 查詢失敗：{exc}")
 
     sec_info = lookup_sec_edgar(normalized)
+    if sec_info.get("error"):
+        warnings.append(f"SEC EDGAR 查詢受限或失敗（可設定 SEC_USER_AGENT 環境變數為真實聯絡 Email）：{sec_info['error']}")
     twse_info = lookup_twse_tpex(normalized)
 
     yahoo_mic = (
