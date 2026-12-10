@@ -16,14 +16,13 @@
 
 ```text
 investment-market-data/
-├── backend/
-│   ├── alembic/                      # Alembic 資料庫遷移腳本
-│   ├── alembic.ini
-│   ├── src/investment_market_data/   # 市場資料核心與 FastAPI 微服務 (:8001)
-│   ├── tests/                        # 單元與 API 測試
-│   ├── pyproject.toml
-│   └── Dockerfile
-├── docker-compose.yml                # market_data_db (:5433) + API (:8001)
+├── alembic/                      # Alembic 資料庫遷移腳本
+├── alembic.ini
+├── src/investment_market_data/   # 市場資料核心與 FastAPI 微服務 (:8001)
+├── tests/                        # 單元與 API 測試
+├── pyproject.toml
+├── Dockerfile
+├── docker-compose.yml            # market_data_db (:5433) + API (:8001)
 └── .env.example
 ```
 
@@ -59,7 +58,7 @@ cp .env.example .env
 
 # 3) 安裝後端與 API 伺服器相依套件
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e "./backend[dev]"
+pip install -e ".[dev]"
 
 # 4) 自動讀取 .env 設定 PostgreSQL 密碼、建立資料庫並執行 Alembic 遷移
 eval "$(python3 -c "
@@ -74,7 +73,7 @@ print(f'DB_NAME={shlex.quote(u.database or \"market_data_db\")}')
 ")"
 sudo -u postgres psql -v ON_ERROR_STOP=1 -c "ALTER USER \"$DB_USER\" WITH PASSWORD '$DB_PASS';"
 sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname = '$DB_NAME'" | grep -q 1 || sudo -u postgres psql -c "CREATE DATABASE \"$DB_NAME\";"
-(cd backend && alembic upgrade head)
+alembic upgrade head
 
 # 5) 啟動 FastAPI 微服務（自動讀取 .env；開 8001/docs 可看 Swagger API 文件）
 investment-market-data serve --port 8001
@@ -112,6 +111,6 @@ investment-market-data sync-fx                           # 初始化全部支援
 ## 測試
 
 ```bash
-pip install -e "./backend[dev]"
-cd backend && pytest -v
+pip install -e ".[dev]"
+pytest -v
 ```
