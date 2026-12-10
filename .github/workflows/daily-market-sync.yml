@@ -47,21 +47,31 @@ jobs:
           echo "Render service failed to wake up in time."
           exit 1
 
-      - name: Trigger async sync and poll until finished
+      - name: Trigger sync and check status
         run: |
           BASE_URL="${BASE_URL%/}"
-          AUTH_HEADER=()
-          if [ -n "$SYNC_KEY" ]; then
-            AUTH_HEADER=(-H "X-Sync-Key: $SYNC_KEY")
+          if [ -z "$SYNC_KEY" ]; then
+            echo "請在 Repository Secrets 設定 SYNC_API_KEY"
+            exit 1
           fi
 
-          resp=$(curl -sf -X POST "$BASE_URL/api/sync/daily" \
+          resp=$(curl -sf --max-time 300 -X POST "$BASE_URL/api/sync/daily" \
             -H "Content-Type: application/json" \
-            "${AUTH_HEADER[@]}" \
+            -H "X-Sync-Key: $SYNC_KEY" \
             -d "{\"period\": \"$PERIOD\"}")
 
-          echo "Triggered: $resp"
+          echo "Sync response: $resp"
+          job_status=$(echo "$resp" | jq -r '.status')
           job_id=$(echo "$resp" | jq -r '.job_id')
+
+          if [ "$job_status" = "success" ]; then
+            echo "$resp" | jq '{status, assets: .assets | {total, success_count, failed_count}, fx: .fx | {total, success_count, failed_count}}'
+            exit 0
+          elif [ "$job_status" = "partial_success" ] || [ "$job_status" = "failed" ]; then
+            echo "$resp" | jq .
+            exit 1
+          fi
+
           if [ -z "$job_id" ] || [ "$job_id" = "null" ]; then
             echo "Failed to get job_id"
             exit 1
@@ -69,7 +79,7 @@ jobs:
 
           for i in $(seq 1 60); do
             sleep 5
-            status_json=$(curl -sf "$BASE_URL/api/sync/status/$job_id" "${AUTH_HEADER[@]}")
+            status_json=$(curl -sf "$BASE_URL/api/sync/status/$job_id" -H "X-Sync-Key: $SYNC_KEY")
             job_status=$(echo "$status_json" | jq -r '.status')
             echo "Poll $i: status=$job_status"
 

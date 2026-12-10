@@ -1,18 +1,17 @@
 from datetime import date, datetime, timezone
 import hmac
+import json
 import os
-from threading import Lock
-from typing import Any
 from uuid import uuid4
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from investment_market_data.api.database import _get_session_factory, get_db
+from investment_market_data.api.database import get_db
 from investment_market_data.api.fx_queries import (
     _parse_csv_codes,
     _parse_csv_ints,
@@ -38,6 +37,7 @@ from investment_market_data.models import (
     ExchangeRate,
     HistoricalPrice,
     HistoricalPriceSource,
+    SyncJob,
 )
 from investment_market_data.supported_assets import SUPPORTED_ASSETS
 from investment_market_data.sync_service import sync_asset
@@ -54,16 +54,15 @@ class SyncFxRequest(BaseModel):
     period: str = "5d"
 
 
-_SYNC_JOBS_LOCK = Lock()
-_SYNC_JOBS: dict[str, dict[str, Any]] = {}
-
-
 def verify_sync_key(
     x_sync_key: str | None = Header(default=None, alias="X-Sync-Key"),
 ) -> None:
     expected = os.getenv("SYNC_API_KEY", "").strip()
     if not expected:
-        return
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="伺服器尚未設定 SYNC_API_KEY，已停用公開同步端點",
+        )
     if not x_sync_key or not hmac.compare_digest(x_sync_key, expected):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -71,47 +70,27 @@ def verify_sync_key(
         )
 
 
-def _run_daily_sync_job(
-    job_id: str,
-    symbols: list[str] | None,
-    period: str,
-) -> None:
-    session_factory = _get_session_factory()
-    db = session_factory()
-    try:
-        asset_result = initialize_market_data(db, symbols=symbols, period=period)
-        fx_result = initialize_fx_rates(db, period=period)
+def _serialize_sync_job(job: SyncJob) -> dict:
+    return {
+        "job_id": job.job_id,
+        "status": job.status,
+        "period": job.period,
+        "symbols": job.symbols,
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+        "assets": job.assets,
+        "fx": job.fx,
+        "error": job.error,
+    }
 
-        statuses = {asset_result["status"], fx_result["status"]}
-        if statuses == {"success"}:
-            overall = "success"
-        elif "success" in statuses or "partial_success" in statuses:
-            overall = "partial_success"
-        else:
-            overall = "failed"
 
-        with _SYNC_JOBS_LOCK:
-            _SYNC_JOBS[job_id].update(
-                {
-                    "status": overall,
-                    "finished_at": datetime.now(timezone.utc).isoformat(),
-                    "assets": asset_result,
-                    "fx": fx_result,
-                    "error": None,
-                }
-            )
-    except Exception as exc:
-        db.rollback()
-        with _SYNC_JOBS_LOCK:
-            _SYNC_JOBS[job_id].update(
-                {
-                    "status": "failed",
-                    "finished_at": datetime.now(timezone.utc).isoformat(),
-                    "error": str(exc),
-                }
-            )
-    finally:
-        db.close()
+def _parse_cors_origins(raw_origins: str) -> list[str]:
+    raw = raw_origins.strip()
+    if raw.startswith("["):
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(o).strip() for o in parsed if str(o).strip()]
+    return [o.strip() for o in raw.split(",") if o.strip()]
 
 
 def create_app() -> FastAPI:
@@ -125,7 +104,7 @@ def create_app() -> FastAPI:
         "CORS_ORIGINS",
         "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174",
     )
-    allowed_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+    allowed_origins = _parse_cors_origins(raw_origins)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
@@ -138,7 +117,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok"}
+        return {"status": "ok", "service": "investment-market-data"}
 
     @app.get("/api/watermark")
     def get_watermark(db: Session = Depends(get_db)):
@@ -498,40 +477,67 @@ def create_app() -> FastAPI:
 
     @app.post(
         "/api/sync/daily",
-        status_code=status.HTTP_202_ACCEPTED,
+        status_code=status.HTTP_200_OK,
         dependencies=[Depends(verify_sync_key)],
     )
     def trigger_daily_sync(
-        background_tasks: BackgroundTasks,
         payload: DailySyncRequest | None = None,
+        db: Session = Depends(get_db),
     ):
         req = payload or DailySyncRequest()
         job_id = f"sync-{uuid4().hex[:12]}"
-        with _SYNC_JOBS_LOCK:
-            _SYNC_JOBS[job_id] = {
-                "job_id": job_id,
-                "status": "running",
-                "period": req.period,
-                "symbols": req.symbols,
-                "started_at": datetime.now(timezone.utc).isoformat(),
-                "finished_at": None,
-                "assets": None,
-                "fx": None,
-                "error": None,
-            }
-        background_tasks.add_task(_run_daily_sync_job, job_id, req.symbols, req.period)
-        return {"job_id": job_id, "status": "running", "period": req.period}
+        job = SyncJob(
+            job_id=job_id,
+            status="running",
+            period=req.period,
+            symbols=req.symbols,
+            started_at=datetime.now(timezone.utc),
+        )
+        db.add(job)
+        db.commit()
+
+        try:
+            asset_result = initialize_market_data(
+                db, symbols=req.symbols, period=req.period
+            )
+            fx_result = initialize_fx_rates(db, period=req.period)
+
+            statuses = {asset_result["status"], fx_result["status"]}
+            if statuses == {"success"}:
+                overall = "success"
+            elif "success" in statuses or "partial_success" in statuses:
+                overall = "partial_success"
+            else:
+                overall = "failed"
+
+            job.status = overall
+            job.finished_at = datetime.now(timezone.utc)
+            job.assets = asset_result
+            job.fx = fx_result
+            job.error = None
+            db.commit()
+            db.refresh(job)
+        except Exception as exc:
+            db.rollback()
+            job = db.scalar(select(SyncJob).where(SyncJob.job_id == job_id)) or job
+            job.status = "failed"
+            job.finished_at = datetime.now(timezone.utc)
+            job.error = str(exc)
+            db.add(job)
+            db.commit()
+            db.refresh(job)
+
+        return _serialize_sync_job(job)
 
     @app.get(
         "/api/sync/status/{job_id}",
         dependencies=[Depends(verify_sync_key)],
     )
-    def get_sync_job_status(job_id: str):
-        with _SYNC_JOBS_LOCK:
-            job = _SYNC_JOBS.get(job_id)
+    def get_sync_job_status(job_id: str, db: Session = Depends(get_db)):
+        job = db.scalar(select(SyncJob).where(SyncJob.job_id == job_id))
         if job is None:
             raise HTTPException(status_code=404, detail="找不到指定的同步任務")
-        return job
+        return _serialize_sync_job(job)
 
     @app.post(
         "/api/sync/prices/{symbol}",
