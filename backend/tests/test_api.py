@@ -37,3 +37,21 @@ def test_csv_query_parsers():
     assert _parse_csv_ints("") == []
     assert _parse_csv_codes("usd, twd ,eur") == ["USD", "TWD", "EUR"]
     assert _parse_csv_codes("") == []
+
+
+def test_verify_sync_key_requires_configured_secret(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from investment_market_data.api.app import verify_sync_key
+
+    monkeypatch.delenv("SYNC_API_KEY", raising=False)
+    with pytest.raises(HTTPException) as exc:
+        verify_sync_key("anything")
+    assert exc.value.status_code == 503
+
+    monkeypatch.setenv("SYNC_API_KEY", "top-secret")
+    with pytest.raises(HTTPException) as exc_bad:
+        verify_sync_key("wrong")
+    assert exc_bad.value.status_code == 401
+
+    verify_sync_key("top-secret")
