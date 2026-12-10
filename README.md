@@ -1,6 +1,6 @@
 # Investment Market Data
 
-獨立的金融市場資料微服務，擁有獨立的 PostgreSQL 資料庫（`market_data_db`）、FastAPI 後端（Port `8001`）與 React 管理後台（Port `5174`），並透過 HTTP API 提供商品主檔、歷史行情、公司行動與匯率服務給 [`investment-accounting-system2`](https://github.com/embassysubtle1g/investment-accounting-system2) 等系統使用。
+獨立的金融市場資料微服務，擁有獨立的 PostgreSQL 資料庫（`market_data_db`）與 FastAPI 後端（Port `8001`），並透過 HTTP API 提供商品主檔、歷史行情、公司行動與匯率服務給 `investment-service`、`performance-service`、`wealth-portal` 等系統使用。
 
 ## 核心職責
 
@@ -8,7 +8,7 @@
 - **跨資料來源匹配**：依 `ExternalID` → `Asset.isin` → `MIC + Symbol` 順序比對，衝突時拒絕自動合併。
 - **歷史價格同步與標準化**：保存原始來源行情（`historical_price_sources`）與公司行動（`corporate_actions`），還原拆股／反向分割為 `as_traded` 標準價格（`historical_prices`）。
 - **匯率管理與換算服務**：維護 `data_providers` 與 `exchange_rates` 時間序列，支援直接匯率、反向匯率與 USD 中轉交叉匯率查詢。
-- **微服務 HTTP API 與管理後台**：對外提供批次查詢端點與視覺化管理介面（`as_traded` vs `raw` 對比、手動同步觸發）。
+- **微服務 HTTP API**：對外提供批次查詢端點與受 `X-Sync-Key` 保護的同步管理端點（Swagger UI 位於 `/docs`）。
 
 ---
 
@@ -23,8 +23,7 @@ investment-market-data/
 │   ├── tests/                        # 單元與 API 測試
 │   ├── pyproject.toml
 │   └── Dockerfile
-├── frontend/                         # React + Vite 管理後台 (:5174)
-├── docker-compose.yml                # market_data_db (:5433) + API (:8001) + Frontend (:5174)
+├── docker-compose.yml                # market_data_db (:5433) + API (:8001)
 └── .env.example
 ```
 
@@ -41,7 +40,6 @@ docker compose up --build
 會自動啟動：
 - `market_data_db`（PostgreSQL 16，對外對應 Port `5433`）
 - `market_data_api`（FastAPI，Port `8001`，啟動時自動執行 `alembic upgrade head`）
-- `market_data_frontend`（React 管理後台，Port `5174`）
 
 ---
 
@@ -82,15 +80,7 @@ sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname = '$DB_NAME'"
 investment-market-data serve --port 8001
 ```
 
-#### 終端機 2：啟動前端管理介面（Port `5174`）
-
-```bash
-cd frontend
-npm install
-npm run dev -- --host 0.0.0.0
-```
-
-> 啟動後請開啟 **`5174` Port** 進入管理後台（直接開 `8001` 根目錄顯示 `{"detail":"Not Found"}` 屬正常現象，API 文件請看 `8001/docs`）。
+> 啟動後可直接開啟 `8001/docs` 檢視與測試 Swagger API 文件（直接開 `8001` 根目錄顯示 `{"detail":"Not Found"}` 屬正常現象）。
 
 ---
 
